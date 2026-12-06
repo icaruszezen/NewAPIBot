@@ -6,6 +6,7 @@ import {
   Bot,
   CheckCircle2,
   ExternalLink,
+  HeartPulse,
   KeyRound,
   Plus,
   RefreshCw,
@@ -166,83 +167,163 @@ export function DashboardPage() {
 
       {/* Main Content Split */}
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* Bots List Summary */}
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-base">QQ 开放平台机器人实例</CardTitle>
-              <CardDescription>点击任意机器人查看 Webhook 回调地址、令牌状态与在线诊断</CardDescription>
-            </div>
-            <Button variant="ghost" size="sm" asChild>
-              <Link to="/bots">
-                全部管理
-                <ArrowRight className="size-3.5" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {loading ? (
-              <div className="space-y-3">
-                <Skeleton className="h-16 w-full" />
-                <Skeleton className="h-16 w-full" />
+        {/* Left 2 Columns: Bots List + Channel Monitoring */}
+        <div className="space-y-6 lg:col-span-2">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-base">QQ 开放平台机器人实例</CardTitle>
+                <CardDescription>点击任意机器人查看 Webhook 回调地址、令牌状态与在线诊断</CardDescription>
               </div>
-            ) : !data?.bots.length ? (
-              <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-10 text-center">
-                <Bot className="size-8 text-muted-foreground/60" />
-                <p className="mt-3 text-sm font-medium">尚未接入任何 QQ 机器人</p>
-                <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-                  准备好 QQ 开放平台的 AppID 与 AppSecret，几秒钟即可完成 API v2 Webhook 回调或 WebSocket 网关接入。
-                </p>
-                <Button size="sm" className="mt-4" onClick={() => setCreateOpen(true)}>
-                  <Plus className="size-4" />
-                  立即接入第一个 QQ Bot
-                </Button>
+              <Button variant="ghost" size="sm" asChild>
+                <Link to="/bots">
+                  全部管理
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {loading ? (
+                <div className="space-y-3">
+                  <Skeleton className="h-16 w-full" />
+                  <Skeleton className="h-16 w-full" />
+                </div>
+              ) : !data?.bots.length ? (
+                <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-10 text-center">
+                  <Bot className="size-8 text-muted-foreground/60" />
+                  <p className="mt-3 text-sm font-medium">尚未接入任何 QQ 机器人</p>
+                  <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                    准备好 QQ 开放平台的 AppID 与 AppSecret，几秒钟即可完成 API v2 Webhook 回调或 WebSocket 网关接入。
+                  </p>
+                  <Button size="sm" className="mt-4" onClick={() => setCreateOpen(true)}>
+                    <Plus className="size-4" />
+                    立即接入第一个 QQ Bot
+                  </Button>
+                </div>
+              ) : (
+                <div className="divide-y rounded-lg border">
+                  {data.bots.map((bot) => {
+                    const tokenInfo = formatTokenRemaining(bot.tokenExpiresAt);
+                    return (
+                      <div
+                        key={bot.id}
+                        onClick={() => navigate(`/bots/${bot.id}`)}
+                        className="flex cursor-pointer flex-col justify-between gap-3 p-4 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-sm truncate">{bot.name}</span>
+                            <BotStatusBadge status={bot.connectionStatus} enabled={bot.enabled} />
+                            <BotModeBadge mode={bot.connectionMode} />
+                            <BotEnvironmentBadge environment={bot.environment} />
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                            <span className="font-mono">AppID: {bot.appId}</span>
+                            {bot.botUsername && <span>开放平台名称: {bot.botUsername}</span>}
+                            <span>24h 事件: {bot.eventCount24h}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-3">
+                          <div className="text-right">
+                            <div className="text-xs font-medium tabular-nums">
+                              Token: {tokenInfo.label}
+                            </div>
+                            <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+                              <div
+                                className="h-full rounded-full bg-emerald-500 transition-all"
+                                style={{ width: `${tokenInfo.percent}%` }}
+                              />
+                            </div>
+                          </div>
+                          <ArrowRight className="size-4 text-muted-foreground" />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <HeartPulse className="size-4" />
+                  NewAPI 渠道监控推送
+                </CardTitle>
+                <CardDescription>
+                  已配置 {metrics?.totalMonitors ?? 0} 个任务 · 定时推送 {metrics?.scheduledMonitors ?? 0} 个 · 近 24h 执行 {metrics?.monitorRuns24h ?? 0} 次
+                </CardDescription>
               </div>
-            ) : (
-              <div className="divide-y rounded-lg border">
-                {data.bots.map((bot) => {
-                  const tokenInfo = formatTokenRemaining(bot.tokenExpiresAt);
-                  return (
+              <Button variant="ghost" size="sm" asChild>
+                <Link to="/channel-monitors">
+                  管理监控
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {loading ? (
+                <Skeleton className="h-16 w-full" />
+              ) : !data?.channelMonitors?.length ? (
+                <div className="flex flex-col items-center justify-center rounded-lg border border-dashed py-8 text-center">
+                  <HeartPulse className="size-7 text-muted-foreground/60" />
+                  <p className="mt-2.5 text-sm font-medium">尚未配置 NewAPI 渠道监控</p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    填入 New API 渠道监控页面地址，机器人即可生成高清监控卡片图并定时发送或响应 QQ 关键词触发。
+                  </p>
+                  <Button variant="outline" size="sm" className="mt-3.5" asChild>
+                    <Link to="/channel-monitors">前往配置渠道监控</Link>
+                  </Button>
+                </div>
+              ) : (
+                <div className="divide-y rounded-lg border">
+                  {data.channelMonitors.slice(0, 4).map((task) => (
                     <div
-                      key={bot.id}
-                      onClick={() => navigate(`/bots/${bot.id}`)}
-                      className="flex cursor-pointer flex-col justify-between gap-3 p-4 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center"
+                      key={task.id}
+                      onClick={() => navigate(`/channel-monitors/${task.id}`)}
+                      className="flex cursor-pointer flex-col justify-between gap-2.5 p-3.5 transition-colors hover:bg-muted/40 sm:flex-row sm:items-center"
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium text-sm truncate">{bot.name}</span>
-                          <BotStatusBadge status={bot.connectionStatus} enabled={bot.enabled} />
-                          <BotModeBadge mode={bot.connectionMode} />
-                          <BotEnvironmentBadge environment={bot.environment} />
+                          <span className="text-sm font-medium truncate">{task.name}</span>
+                          <Badge variant={task.enabled ? "success" : "secondary"} className="text-[11px]">
+                            {task.enabled ? "启用中" : "已暂停"}
+                          </Badge>
+                          {task.scheduleEnabled && (
+                            <Badge variant="outline" className="text-[11px] font-mono">
+                              {task.scheduleType === "cron"
+                                ? task.scheduleCron
+                                : `每 ${task.scheduleIntervalMinutes}m`}
+                            </Badge>
+                          )}
+                          {task.keywordTriggerEnabled && (
+                            <Badge variant="outline" className="text-[11px]">
+                              关键词: {task.triggerKeywords.slice(0, 2).join(" / ")}
+                            </Badge>
+                          )}
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                          <span className="font-mono">AppID: {bot.appId}</span>
-                          {bot.botUsername && <span>开放平台名称: {bot.botUsername}</span>}
-                          <span>24h 事件: {bot.eventCount24h}</span>
+                        <div className="truncate font-mono text-xs text-muted-foreground">
+                          {task.monitorPageUrl}
                         </div>
                       </div>
-
-                      <div className="flex shrink-0 items-center gap-3">
-                        <div className="text-right">
-                          <div className="text-xs font-medium tabular-nums">
-                            Token: {tokenInfo.label}
-                          </div>
-                          <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-muted">
-                            <div
-                              className="h-full rounded-full bg-emerald-500 transition-all"
-                              style={{ width: `${tokenInfo.percent}%` }}
-                            />
-                          </div>
-                        </div>
+                      <div className="flex shrink-0 items-center gap-2 text-xs">
+                        {task.lastSummary && (
+                          <span className="tabular-nums text-muted-foreground">
+                            正常 {task.lastSummary.up}/{task.lastSummary.total}
+                          </span>
+                        )}
                         <ArrowRight className="size-4 text-muted-foreground" />
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
 
         {/* Right Column: Quick Setup Checklist + Recent Events */}
         <div className="space-y-6">

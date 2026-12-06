@@ -8,6 +8,7 @@ export function createEventsRouter(repo: Repository): Router {
   router.get("/overview", (_req, res) => {
     const metrics = repo.getOverviewMetrics();
     const bots = repo.listBots();
+    const channelMonitors = repo.listChannelMonitorTasks();
     const recentEvents = repo.listEventLogs({ limit: 8, offset: 0 }).items;
     const recentAudits = repo.listAuditLogs(8, 0).items;
     const settings = repo.getSettings();
@@ -15,6 +16,7 @@ export function createEventsRouter(repo: Repository): Router {
     res.json({
       metrics,
       bots,
+      channelMonitors,
       recentEvents,
       recentAudits,
       settings,

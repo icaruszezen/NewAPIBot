@@ -159,6 +159,212 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   sessionHours: 24,
 };
 
+export type ChannelMonitorImageTheme = "light" | "dark";
+export type ChannelMonitorKeywordMatchMode = "contains" | "exact" | "prefix";
+export type ChannelMonitorKeywordScope = "all" | "targets_only";
+export type ChannelMonitorScheduleType = "interval" | "cron";
+export type ChannelMonitorTargetType = "group" | "c2c" | "channel";
+export type ChannelMonitorTaskStatus = "idle" | "ok" | "error";
+export type ChannelMonitorRunTriggerSource = "schedule" | "keyword" | "manual" | "preview";
+export type ChannelMonitorRunStatus = "success" | "partial" | "error" | "skipped";
+
+export interface ChannelMonitorTarget {
+  id: string;
+  targetType: ChannelMonitorTargetType;
+  targetId: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface ChannelMonitorSummary {
+  siteName: string;
+  total: number;
+  up: number;
+  degraded: number;
+  down: number;
+  unknown: number;
+  avgUptime: number | null;
+  avgTtftMs: number | null;
+  avgPingMs: number | null;
+  fetchedAt: string;
+}
+
+export interface ChannelMonitorDeliveryResult {
+  targetType: ChannelMonitorTargetType | "dms";
+  targetId: string;
+  label?: string;
+  ok: boolean;
+  messageId?: string;
+  traceId?: string;
+  error?: string;
+}
+
+export interface ChannelMonitorTaskRow {
+  id: string;
+  name: string;
+  description: string;
+  bot_id: string;
+  monitor_page_url: string;
+  api_endpoint_url: string;
+  enabled: number;
+  site_title: string;
+  image_theme: ChannelMonitorImageTheme;
+  columns: number;
+  only_abnormal: number;
+  include_text_summary: number;
+  keyword_trigger_enabled: number;
+  trigger_keywords: string;
+  keyword_match_mode: ChannelMonitorKeywordMatchMode;
+  keyword_cooldown_seconds: number;
+  keyword_scope: ChannelMonitorKeywordScope;
+  schedule_enabled: number;
+  schedule_type: ChannelMonitorScheduleType;
+  schedule_interval_minutes: number;
+  schedule_cron: string;
+  schedule_timezone: string;
+  schedule_only_on_alert: number;
+  next_run_at: string | null;
+  targets_json: string;
+  last_fetched_at: string | null;
+  last_sent_at: string | null;
+  last_status: ChannelMonitorTaskStatus;
+  last_error: string | null;
+  last_summary_json: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChannelMonitorTaskView {
+  id: string;
+  name: string;
+  description: string;
+  botId: string;
+  botName: string;
+  botAppId: string;
+  botEnabled: boolean;
+  monitorPageUrl: string;
+  apiEndpointUrl: string;
+  enabled: boolean;
+  siteTitle: string;
+  imageTheme: ChannelMonitorImageTheme;
+  columns: number;
+  onlyAbnormal: boolean;
+  includeTextSummary: boolean;
+  keywordTriggerEnabled: boolean;
+  triggerKeywords: string[];
+  triggerKeywordsText: string;
+  keywordMatchMode: ChannelMonitorKeywordMatchMode;
+  keywordCooldownSeconds: number;
+  keywordScope: ChannelMonitorKeywordScope;
+  scheduleEnabled: boolean;
+  scheduleType: ChannelMonitorScheduleType;
+  scheduleIntervalMinutes: number;
+  scheduleCron: string;
+  scheduleTimezone: string;
+  scheduleOnlyOnAlert: boolean;
+  nextRunAt: string | null;
+  targets: ChannelMonitorTarget[];
+  lastFetchedAt: string | null;
+  lastSentAt: string | null;
+  lastStatus: ChannelMonitorTaskStatus;
+  lastError: string | null;
+  lastSummary: ChannelMonitorSummary | null;
+  runCount24h: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelMonitorRunRow {
+  id: number;
+  task_id: string;
+  bot_id: string;
+  trigger_source: ChannelMonitorRunTriggerSource;
+  trigger_detail: string;
+  target_type: string | null;
+  target_id: string | null;
+  status: ChannelMonitorRunStatus;
+  monitor_total: number;
+  monitor_up: number;
+  monitor_degraded: number;
+  monitor_down: number;
+  image_width: number | null;
+  image_height: number | null;
+  image_bytes: number | null;
+  duration_ms: number;
+  error_message: string | null;
+  delivery_results_json: string | null;
+  created_at: string;
+}
+
+export interface ChannelMonitorRunView {
+  id: number;
+  taskId: string;
+  botId: string;
+  triggerSource: ChannelMonitorRunTriggerSource;
+  triggerDetail: string;
+  targetType: string | null;
+  targetId: string | null;
+  status: ChannelMonitorRunStatus;
+  monitorTotal: number;
+  monitorUp: number;
+  monitorDegraded: number;
+  monitorDown: number;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  imageBytes: number | null;
+  durationMs: number;
+  errorMessage: string | null;
+  deliveryResults: ChannelMonitorDeliveryResult[];
+  createdAt: string;
+}
+
+export interface DiscoveredQQTarget {
+  targetType: ChannelMonitorTargetType;
+  targetId: string;
+  lastEventType: string;
+  lastSeenAt: string;
+  sampleSummary: string;
+}
+
+export function parseTriggerKeywords(raw: string): string[] {
+  return Array.from(
+    new Set(
+      raw
+        .split(/[\n,，;；]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+export function normalizeMonitorTargets(raw: unknown): ChannelMonitorTarget[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: ChannelMonitorTarget[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const targetType = obj.targetType;
+    if (targetType !== "group" && targetType !== "c2c" && targetType !== "channel") continue;
+    const targetId = typeof obj.targetId === "string" ? obj.targetId.trim() : "";
+    if (!targetId) continue;
+    const key = `${targetType}:${targetId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      id:
+        typeof obj.id === "string" && obj.id.trim()
+          ? obj.id.trim()
+          : `tgt_${crypto.randomBytes(5).toString("hex")}`,
+      targetType,
+      targetId,
+      label: typeof obj.label === "string" ? obj.label.trim().slice(0, 60) : "",
+      enabled: obj.enabled !== false,
+    });
+  }
+  return result;
+}
+
 function plain<T>(row: unknown): T {
   return { ...(row as Record<string, unknown>) } as T;
 }
@@ -863,6 +1069,545 @@ export class Repository {
     return this.getSettings();
   }
 
+  // -------- Channel Monitors --------
+
+  toChannelMonitorTaskView(row: ChannelMonitorTaskRow): ChannelMonitorTaskView {
+    const bot = this.findBotRowById(row.bot_id);
+    let targets: ChannelMonitorTarget[] = [];
+    try {
+      targets = normalizeMonitorTargets(JSON.parse(row.targets_json || "[]"));
+    } catch {
+      targets = [];
+    }
+
+    let lastSummary: ChannelMonitorSummary | null = null;
+    if (row.last_summary_json) {
+      try {
+        lastSummary = JSON.parse(row.last_summary_json) as ChannelMonitorSummary;
+      } catch {
+        lastSummary = null;
+      }
+    }
+
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const runCountRow = this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM channel_monitor_runs WHERE task_id = ? AND created_at >= ?",
+      )
+      .get(row.id, since24h) as { count: number };
+
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      botId: row.bot_id,
+      botName: bot?.name ?? "已删除机器人",
+      botAppId: bot?.app_id ?? "",
+      botEnabled: bot?.enabled === 1,
+      monitorPageUrl: row.monitor_page_url,
+      apiEndpointUrl: row.api_endpoint_url,
+      enabled: row.enabled === 1,
+      siteTitle: row.site_title,
+      imageTheme: row.image_theme,
+      columns: Number(row.columns),
+      onlyAbnormal: row.only_abnormal === 1,
+      includeTextSummary: row.include_text_summary === 1,
+      keywordTriggerEnabled: row.keyword_trigger_enabled === 1,
+      triggerKeywords: parseTriggerKeywords(row.trigger_keywords),
+      triggerKeywordsText: row.trigger_keywords,
+      keywordMatchMode: row.keyword_match_mode,
+      keywordCooldownSeconds: Number(row.keyword_cooldown_seconds),
+      keywordScope: row.keyword_scope,
+      scheduleEnabled: row.schedule_enabled === 1,
+      scheduleType: row.schedule_type,
+      scheduleIntervalMinutes: Number(row.schedule_interval_minutes),
+      scheduleCron: row.schedule_cron,
+      scheduleTimezone: row.schedule_timezone,
+      scheduleOnlyOnAlert: row.schedule_only_on_alert === 1,
+      nextRunAt: row.next_run_at,
+      targets,
+      lastFetchedAt: row.last_fetched_at,
+      lastSentAt: row.last_sent_at,
+      lastStatus: row.last_status,
+      lastError: row.last_error,
+      lastSummary,
+      runCount24h: Number(runCountRow.count ?? 0),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  toChannelMonitorRunView(row: ChannelMonitorRunRow): ChannelMonitorRunView {
+    let deliveryResults: ChannelMonitorDeliveryResult[] = [];
+    if (row.delivery_results_json) {
+      try {
+        const parsed = JSON.parse(row.delivery_results_json);
+        if (Array.isArray(parsed)) {
+          deliveryResults = parsed as ChannelMonitorDeliveryResult[];
+        }
+      } catch {
+        deliveryResults = [];
+      }
+    }
+
+    return {
+      id: Number(row.id),
+      taskId: row.task_id,
+      botId: row.bot_id,
+      triggerSource: row.trigger_source,
+      triggerDetail: row.trigger_detail,
+      targetType: row.target_type,
+      targetId: row.target_id,
+      status: row.status,
+      monitorTotal: Number(row.monitor_total ?? 0),
+      monitorUp: Number(row.monitor_up ?? 0),
+      monitorDegraded: Number(row.monitor_degraded ?? 0),
+      monitorDown: Number(row.monitor_down ?? 0),
+      imageWidth: row.image_width === null ? null : Number(row.image_width),
+      imageHeight: row.image_height === null ? null : Number(row.image_height),
+      imageBytes: row.image_bytes === null ? null : Number(row.image_bytes),
+      durationMs: Number(row.duration_ms ?? 0),
+      errorMessage: row.error_message,
+      deliveryResults,
+      createdAt: row.created_at,
+    };
+  }
+
+  listChannelMonitorTaskRows(): ChannelMonitorTaskRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM channel_monitor_tasks ORDER BY created_at DESC")
+      .all();
+    return rows.map((r) => plain<ChannelMonitorTaskRow>(r));
+  }
+
+  listChannelMonitorTasks(): ChannelMonitorTaskView[] {
+    return this.listChannelMonitorTaskRows().map((r) => this.toChannelMonitorTaskView(r));
+  }
+
+  listChannelMonitorTasksByBot(botId: string): ChannelMonitorTaskRow[] {
+    const rows = this.db
+      .prepare("SELECT * FROM channel_monitor_tasks WHERE bot_id = ? ORDER BY created_at DESC")
+      .all(botId);
+    return rows.map((r) => plain<ChannelMonitorTaskRow>(r));
+  }
+
+  listDueScheduledChannelMonitorTasks(nowIsoStr = nowIso()): ChannelMonitorTaskRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM channel_monitor_tasks
+         WHERE enabled = 1 AND schedule_enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
+         ORDER BY next_run_at ASC`,
+      )
+      .all(nowIsoStr);
+    return rows.map((r) => plain<ChannelMonitorTaskRow>(r));
+  }
+
+  findChannelMonitorTaskRowById(id: string): ChannelMonitorTaskRow | null {
+    const row = this.db
+      .prepare("SELECT * FROM channel_monitor_tasks WHERE id = ? LIMIT 1")
+      .get(id);
+    return row ? plain<ChannelMonitorTaskRow>(row) : null;
+  }
+
+  createChannelMonitorTask(input: {
+    name: string;
+    description?: string;
+    botId: string;
+    monitorPageUrl: string;
+    apiEndpointUrl: string;
+    enabled: boolean;
+    siteTitle?: string;
+    imageTheme: ChannelMonitorImageTheme;
+    columns: number;
+    onlyAbnormal: boolean;
+    includeTextSummary: boolean;
+    keywordTriggerEnabled: boolean;
+    triggerKeywordsText: string;
+    keywordMatchMode: ChannelMonitorKeywordMatchMode;
+    keywordCooldownSeconds: number;
+    keywordScope: ChannelMonitorKeywordScope;
+    scheduleEnabled: boolean;
+    scheduleType: ChannelMonitorScheduleType;
+    scheduleIntervalMinutes: number;
+    scheduleCron: string;
+    scheduleTimezone: string;
+    scheduleOnlyOnAlert: boolean;
+    nextRunAt: string | null;
+    targets: ChannelMonitorTarget[];
+  }): ChannelMonitorTaskRow {
+    const id = `cm_${crypto.randomBytes(6).toString("hex")}`;
+    const now = nowIso();
+    const normalizedTargets = normalizeMonitorTargets(input.targets);
+
+    this.db
+      .prepare(
+        `INSERT INTO channel_monitor_tasks (
+          id, name, description, bot_id, monitor_page_url, api_endpoint_url, enabled,
+          site_title, image_theme, columns, only_abnormal, include_text_summary,
+          keyword_trigger_enabled, trigger_keywords, keyword_match_mode, keyword_cooldown_seconds, keyword_scope,
+          schedule_enabled, schedule_type, schedule_interval_minutes, schedule_cron, schedule_timezone, schedule_only_on_alert, next_run_at,
+          targets_json, last_status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', ?, ?)`,
+      )
+      .run(
+        id,
+        input.name.trim(),
+        (input.description ?? "").trim(),
+        input.botId,
+        input.monitorPageUrl.trim(),
+        input.apiEndpointUrl.trim(),
+        input.enabled ? 1 : 0,
+        (input.siteTitle ?? "").trim(),
+        input.imageTheme,
+        input.columns,
+        input.onlyAbnormal ? 1 : 0,
+        input.includeTextSummary ? 1 : 0,
+        input.keywordTriggerEnabled ? 1 : 0,
+        input.triggerKeywordsText.trim(),
+        input.keywordMatchMode,
+        input.keywordCooldownSeconds,
+        input.keywordScope,
+        input.scheduleEnabled ? 1 : 0,
+        input.scheduleType,
+        input.scheduleIntervalMinutes,
+        input.scheduleCron.trim(),
+        input.scheduleTimezone.trim() || "Asia/Shanghai",
+        input.scheduleOnlyOnAlert ? 1 : 0,
+        input.nextRunAt,
+        JSON.stringify(normalizedTargets),
+        now,
+        now,
+      );
+
+    const created = this.findChannelMonitorTaskRowById(id);
+    if (!created) throw new Error("Failed to load newly created channel monitor task");
+    return created;
+  }
+
+  updateChannelMonitorTask(
+    id: string,
+    patch: Partial<{
+      name: string;
+      description: string;
+      botId: string;
+      monitorPageUrl: string;
+      apiEndpointUrl: string;
+      enabled: boolean;
+      siteTitle: string;
+      imageTheme: ChannelMonitorImageTheme;
+      columns: number;
+      onlyAbnormal: boolean;
+      includeTextSummary: boolean;
+      keywordTriggerEnabled: boolean;
+      triggerKeywordsText: string;
+      keywordMatchMode: ChannelMonitorKeywordMatchMode;
+      keywordCooldownSeconds: number;
+      keywordScope: ChannelMonitorKeywordScope;
+      scheduleEnabled: boolean;
+      scheduleType: ChannelMonitorScheduleType;
+      scheduleIntervalMinutes: number;
+      scheduleCron: string;
+      scheduleTimezone: string;
+      scheduleOnlyOnAlert: boolean;
+      nextRunAt: string | null;
+      targets: ChannelMonitorTarget[];
+    }>,
+  ): ChannelMonitorTaskRow | null {
+    const existing = this.findChannelMonitorTaskRowById(id);
+    if (!existing) return null;
+
+    const now = nowIso();
+    const nextTargetsJson =
+      patch.targets !== undefined
+        ? JSON.stringify(normalizeMonitorTargets(patch.targets))
+        : existing.targets_json;
+
+    this.db
+      .prepare(
+        `UPDATE channel_monitor_tasks SET
+          name = ?,
+          description = ?,
+          bot_id = ?,
+          monitor_page_url = ?,
+          api_endpoint_url = ?,
+          enabled = ?,
+          site_title = ?,
+          image_theme = ?,
+          columns = ?,
+          only_abnormal = ?,
+          include_text_summary = ?,
+          keyword_trigger_enabled = ?,
+          trigger_keywords = ?,
+          keyword_match_mode = ?,
+          keyword_cooldown_seconds = ?,
+          keyword_scope = ?,
+          schedule_enabled = ?,
+          schedule_type = ?,
+          schedule_interval_minutes = ?,
+          schedule_cron = ?,
+          schedule_timezone = ?,
+          schedule_only_on_alert = ?,
+          next_run_at = ?,
+          targets_json = ?,
+          updated_at = ?
+        WHERE id = ?`,
+      )
+      .run(
+        patch.name !== undefined ? patch.name.trim() : existing.name,
+        patch.description !== undefined ? patch.description.trim() : existing.description,
+        patch.botId ?? existing.bot_id,
+        patch.monitorPageUrl !== undefined ? patch.monitorPageUrl.trim() : existing.monitor_page_url,
+        patch.apiEndpointUrl !== undefined ? patch.apiEndpointUrl.trim() : existing.api_endpoint_url,
+        patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : existing.enabled,
+        patch.siteTitle !== undefined ? patch.siteTitle.trim() : existing.site_title,
+        patch.imageTheme ?? existing.image_theme,
+        patch.columns ?? existing.columns,
+        patch.onlyAbnormal !== undefined ? (patch.onlyAbnormal ? 1 : 0) : existing.only_abnormal,
+        patch.includeTextSummary !== undefined
+          ? patch.includeTextSummary
+            ? 1
+            : 0
+          : existing.include_text_summary,
+        patch.keywordTriggerEnabled !== undefined
+          ? patch.keywordTriggerEnabled
+            ? 1
+            : 0
+          : existing.keyword_trigger_enabled,
+        patch.triggerKeywordsText !== undefined
+          ? patch.triggerKeywordsText.trim()
+          : existing.trigger_keywords,
+        patch.keywordMatchMode ?? existing.keyword_match_mode,
+        patch.keywordCooldownSeconds ?? existing.keyword_cooldown_seconds,
+        patch.keywordScope ?? existing.keyword_scope,
+        patch.scheduleEnabled !== undefined
+          ? patch.scheduleEnabled
+            ? 1
+            : 0
+          : existing.schedule_enabled,
+        patch.scheduleType ?? existing.schedule_type,
+        patch.scheduleIntervalMinutes ?? existing.schedule_interval_minutes,
+        patch.scheduleCron !== undefined ? patch.scheduleCron.trim() : existing.schedule_cron,
+        patch.scheduleTimezone !== undefined
+          ? patch.scheduleTimezone.trim() || "Asia/Shanghai"
+          : existing.schedule_timezone,
+        patch.scheduleOnlyOnAlert !== undefined
+          ? patch.scheduleOnlyOnAlert
+            ? 1
+            : 0
+          : existing.schedule_only_on_alert,
+        patch.nextRunAt !== undefined ? patch.nextRunAt : existing.next_run_at,
+        nextTargetsJson,
+        now,
+        id,
+      );
+
+    return this.findChannelMonitorTaskRowById(id);
+  }
+
+  updateChannelMonitorTaskRuntime(
+    id: string,
+    patch: {
+      lastFetchedAt?: string | null;
+      lastSentAt?: string | null;
+      lastStatus?: ChannelMonitorTaskStatus;
+      lastError?: string | null;
+      lastSummary?: ChannelMonitorSummary | null;
+      nextRunAt?: string | null;
+    },
+  ): void {
+    const existing = this.findChannelMonitorTaskRowById(id);
+    if (!existing) return;
+
+    this.db
+      .prepare(
+        `UPDATE channel_monitor_tasks SET
+          last_fetched_at = ?,
+          last_sent_at = ?,
+          last_status = ?,
+          last_error = ?,
+          last_summary_json = ?,
+          next_run_at = ?,
+          updated_at = ?
+        WHERE id = ?`,
+      )
+      .run(
+        patch.lastFetchedAt !== undefined ? patch.lastFetchedAt : existing.last_fetched_at,
+        patch.lastSentAt !== undefined ? patch.lastSentAt : existing.last_sent_at,
+        patch.lastStatus ?? existing.last_status,
+        patch.lastError !== undefined ? patch.lastError : existing.last_error,
+        patch.lastSummary !== undefined
+          ? patch.lastSummary
+            ? JSON.stringify(patch.lastSummary)
+            : null
+          : existing.last_summary_json,
+        patch.nextRunAt !== undefined ? patch.nextRunAt : existing.next_run_at,
+        nowIso(),
+        id,
+      );
+  }
+
+  deleteChannelMonitorTask(id: string): boolean {
+    const res = this.db.prepare("DELETE FROM channel_monitor_tasks WHERE id = ?").run(id);
+    return Number(res.changes) > 0;
+  }
+
+  insertChannelMonitorRun(input: {
+    taskId: string;
+    botId: string;
+    triggerSource: ChannelMonitorRunTriggerSource;
+    triggerDetail: string;
+    targetType?: string | null;
+    targetId?: string | null;
+    status: ChannelMonitorRunStatus;
+    monitorTotal?: number;
+    monitorUp?: number;
+    monitorDegraded?: number;
+    monitorDown?: number;
+    imageWidth?: number | null;
+    imageHeight?: number | null;
+    imageBytes?: number | null;
+    durationMs?: number;
+    errorMessage?: string | null;
+    deliveryResults?: ChannelMonitorDeliveryResult[];
+  }): ChannelMonitorRunView {
+    const now = nowIso();
+    const res = this.db
+      .prepare(
+        `INSERT INTO channel_monitor_runs (
+          task_id, bot_id, trigger_source, trigger_detail, target_type, target_id, status,
+          monitor_total, monitor_up, monitor_degraded, monitor_down,
+          image_width, image_height, image_bytes, duration_ms, error_message, delivery_results_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.taskId,
+        input.botId,
+        input.triggerSource,
+        input.triggerDetail,
+        input.targetType ?? null,
+        input.targetId ?? null,
+        input.status,
+        input.monitorTotal ?? 0,
+        input.monitorUp ?? 0,
+        input.monitorDegraded ?? 0,
+        input.monitorDown ?? 0,
+        input.imageWidth ?? null,
+        input.imageHeight ?? null,
+        input.imageBytes ?? null,
+        input.durationMs ?? 0,
+        input.errorMessage ?? null,
+        input.deliveryResults ? JSON.stringify(input.deliveryResults) : null,
+        now,
+      );
+
+    const row = this.db
+      .prepare("SELECT * FROM channel_monitor_runs WHERE id = ?")
+      .get(Number(res.lastInsertRowid));
+    return this.toChannelMonitorRunView(plain<ChannelMonitorRunRow>(row));
+  }
+
+  listChannelMonitorRuns(filters: {
+    taskId?: string;
+    limit?: number;
+    offset?: number;
+  }): { items: ChannelMonitorRunView[]; total: number } {
+    const limit = Math.min(Math.max(filters.limit ?? 30, 1), 200);
+    const offset = Math.max(filters.offset ?? 0, 0);
+    const where = filters.taskId ? "WHERE task_id = ?" : "";
+    const params: Array<string | number> = filters.taskId ? [filters.taskId] : [];
+
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS count FROM channel_monitor_runs ${where}`)
+      .get(...params) as { count: number };
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM channel_monitor_runs ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset);
+
+    return {
+      items: rows.map((r) => this.toChannelMonitorRunView(plain<ChannelMonitorRunRow>(r))),
+      total: Number(totalRow.count ?? 0),
+    };
+  }
+
+  discoverQQTargetsForBot(botId: string, scanLimit = 300): DiscoveredQQTarget[] {
+    const rows = this.db
+      .prepare(
+        `SELECT event_type, summary, payload_json, created_at
+         FROM qq_event_logs
+         WHERE bot_id = ? AND status = 'ok'
+         ORDER BY id DESC
+         LIMIT ?`,
+      )
+      .all(botId, scanLimit) as Array<{
+      event_type: string;
+      summary: string;
+      payload_json: string;
+      created_at: string;
+    }>;
+
+    const seen = new Map<string, DiscoveredQQTarget>();
+    for (const row of rows) {
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = JSON.parse(row.payload_json) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const d = (parsed?.d ?? parsed) as Record<string, unknown> | undefined;
+      if (!d || typeof d !== "object") continue;
+
+      const groupOpenId = typeof d.group_openid === "string" ? d.group_openid.trim() : "";
+      if (groupOpenId) {
+        const key = `group:${groupOpenId}`;
+        if (!seen.has(key)) {
+          seen.set(key, {
+            targetType: "group",
+            targetId: groupOpenId,
+            lastEventType: row.event_type,
+            lastSeenAt: row.created_at,
+            sampleSummary: row.summary,
+          });
+        }
+      }
+
+      const author = d.author as Record<string, unknown> | undefined;
+      const userOpenId =
+        (typeof author?.user_openid === "string" ? author.user_openid.trim() : "") ||
+        (typeof d.openid === "string" ? d.openid.trim() : "");
+      if (userOpenId) {
+        const key = `c2c:${userOpenId}`;
+        if (!seen.has(key)) {
+          seen.set(key, {
+            targetType: "c2c",
+            targetId: userOpenId,
+            lastEventType: row.event_type,
+            lastSeenAt: row.created_at,
+            sampleSummary: row.summary,
+          });
+        }
+      }
+
+      const channelId = typeof d.channel_id === "string" ? d.channel_id.trim() : "";
+      if (channelId) {
+        const key = `channel:${channelId}`;
+        if (!seen.has(key)) {
+          seen.set(key, {
+            targetType: "channel",
+            targetId: channelId,
+            lastEventType: row.event_type,
+            lastSeenAt: row.created_at,
+            sampleSummary: row.summary,
+          });
+        }
+      }
+    }
+
+    return Array.from(seen.values());
+  }
+
   getOverviewMetrics(): {
     totalBots: number;
     enabledBots: number;
@@ -871,8 +1616,13 @@ export class Repository {
     events24h: number;
     rejectedEvents24h: number;
     activeSessions: number;
+    totalMonitors: number;
+    enabledMonitors: number;
+    scheduledMonitors: number;
+    monitorRuns24h: number;
   } {
     const bots = this.listBotRows();
+    const monitors = this.listChannelMonitorTaskRows();
     const nowMs = Date.now();
     const since24h = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
 
@@ -888,6 +1638,10 @@ export class Repository {
     const sessionsRow = this.db
       .prepare("SELECT COUNT(*) AS count FROM sessions WHERE expires_at > ?")
       .get(new Date(nowMs).toISOString()) as { count: number };
+
+    const monitorRunsRow = this.db
+      .prepare("SELECT COUNT(*) AS count FROM channel_monitor_runs WHERE created_at >= ?")
+      .get(since24h) as { count: number };
 
     return {
       totalBots: bots.length,
@@ -906,6 +1660,10 @@ export class Repository {
       events24h: Number(eventsRow.total ?? 0),
       rejectedEvents24h: Number(eventsRow.failed ?? 0),
       activeSessions: Number(sessionsRow.count ?? 0),
+      totalMonitors: monitors.length,
+      enabledMonitors: monitors.filter((m) => m.enabled === 1).length,
+      scheduledMonitors: monitors.filter((m) => m.enabled === 1 && m.schedule_enabled === 1).length,
+      monitorRuns24h: Number(monitorRunsRow.count ?? 0),
     };
   }
 }

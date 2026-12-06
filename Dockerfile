@@ -16,6 +16,10 @@ ENV PORT=3000
 ENV HOST=0.0.0.0
 ENV DATA_DIR=/app/data
 
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends fonts-wqy-zenhei fonts-dejavu-core \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY package.json package-lock.json ./
 COPY server/package.json ./server/
 COPY web/package.json ./web/

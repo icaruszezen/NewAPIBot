@@ -7,6 +7,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { BotDetailPage } from "@/pages/BotDetailPage";
 import { BotsPage } from "@/pages/BotsPage";
+import { ChannelMonitorDetailPage } from "@/pages/ChannelMonitorDetailPage";
+import { ChannelMonitorsPage } from "@/pages/ChannelMonitorsPage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { EventsPage } from "@/pages/EventsPage";
 import { LoginPage } from "@/pages/LoginPage";
@@ -52,6 +54,8 @@ function AppRoutes() {
         <Route path="/" element={<DashboardPage />} />
         <Route path="/bots" element={<BotsPage />} />
         <Route path="/bots/:id" element={<BotDetailPage />} />
+        <Route path="/channel-monitors" element={<ChannelMonitorsPage />} />
+        <Route path="/channel-monitors/:id" element={<ChannelMonitorDetailPage />} />
         <Route path="/events" element={<EventsPage />} />
         <Route path="/security" element={<SecurityPage />} />
         <Route path="/settings" element={<SettingsPage />} />
