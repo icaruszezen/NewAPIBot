@@ -60,6 +60,36 @@ npm test
 - 仅管理员初始化锁定、未登录 `401` 拦截、密码修改、会话撤销与防爆破限频
 - Bot 凭证 AES-256-GCM 加密、Webhook 回调验签与拒绝非法签名、AccessToken 与 OpenAPI 连通诊断
 
+## Docker 部署与 GitHub Actions 自动构建
+
+项目已配置 [`.github/workflows/docker.yml`](.github/workflows/docker.yml) 自动构建流水线，支持 `linux/amd64` 与 `linux/arm64` 多架构镜像：
+
+- **每次创建或更新 PR（`opened` / `synchronize` / `reopened`）自动触发**：
+  - 并行执行 TypeScript 类型检查（`npm run typecheck`）、单元测试（`npm test`）与 Docker 镜像构建（启用 GitHub Actions Buildx 缓存）；
+  - 启动真实容器执行冒烟测试（验证 `/api/health`、`GET /` SPA 静态页面与容器 `HEALTHCHECK`）；
+  - 对于本仓库 PR，校验通过后自动推送多架构预览镜像至 GHCR：`ghcr.io/icaruszezen/newapibot:pr-<PR编号>`（外部 Fork PR 会自动跳过推送以确保安全不报错）；
+  - 启用并发控制，PR 连续提交时自动取消旧的构建任务。
+- **合并至 `main` 分支或推送 `v*.*.*` 版本标签**：自动构建并推送多架构镜像至 `ghcr.io/icaruszezen/newapibot`（`latest`、`main`、`sha-<commit>` 及 SemVer 标签）。
+- **手动触发**：支持在 GitHub Actions 页面通过 `workflow_dispatch` 手动触发构建与可选推送。
+
+### 使用预构建镜像运行
+
+```bash
+docker pull ghcr.io/icaruszezen/newapibot:latest
+docker run -d \
+  --name newapibot \
+  --restart unless-stopped \
+  -p 8080:3000 \
+  -v newapibot_data:/app/data \
+  ghcr.io/icaruszezen/newapibot:latest
+```
+
+或使用 Docker Compose 本地构建运行：
+
+```bash
+docker compose up -d --build
+```
+
 ## QQ 开放平台接入步骤
 
 1. 访问 [QQ 开放平台](https://q.qq.com/) 创建机器人，在「开发管理 → 开发设置」获取 `AppID` 与 `AppSecret`。
