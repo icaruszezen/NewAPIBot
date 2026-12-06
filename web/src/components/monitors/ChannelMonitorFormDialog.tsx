@@ -613,7 +613,7 @@ export function ChannelMonitorFormDialog({
                 <div className="space-y-0.5">
                   <Label htmlFor="cm-kw-enabled">开启 QQ 关键词触发回复监控图</Label>
                   <p className="text-xs text-muted-foreground">
-                    群聊 @机器人、单聊或频道 @机器人 发送匹配关键词时，自动拉取最新渠道监控并回复图片。
+                    群聊 @机器人、单聊或频道 @机器人 发送匹配关键词时，自动拉取最新渠道监控并回复图片；未命中平台已有功能提示词的对话将保持静默，不回复任何内容。
                   </p>
                 </div>
                 <Switch

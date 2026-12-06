@@ -818,7 +818,7 @@ export function ChannelMonitorDetailPage() {
                       ) : (
                         <>
                           <XCircle className="size-4 text-muted-foreground" />
-                          <span>未命中当前任务的触发关键词</span>
+                          <span>未命中当前任务的触发关键词（非命中平台功能提示词的对话将直接静默，不回复任何内容）</span>
                         </>
                       )}
                     </div>

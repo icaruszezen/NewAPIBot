@@ -896,6 +896,10 @@ export class Repository {
     return Number(res.lastInsertRowid);
   }
 
+  updateEventLogSummary(id: number, summary: string): void {
+    this.db.prepare("UPDATE qq_event_logs SET summary = ? WHERE id = ?").run(summary, id);
+  }
+
   listEventLogs(filters: {
     botId?: string;
     source?: string;

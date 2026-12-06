@@ -368,7 +368,7 @@ export function BotFormDialog({ open, onOpenChange, editingBot, onSaved }: BotFo
                   <div className="space-y-0.5">
                     <Label htmlFor="bot-autoreply">开启连通测试关键词自动回复</Label>
                     <p className="text-xs text-muted-foreground">
-                      收到匹配关键词的单聊、群聊 @消息或频道 @消息时，自动通过 v2 OpenAPI 回复确认消息。
+                      仅在收到精确匹配触发关键词的单聊、群聊 @消息或频道 @消息时回复确认消息；未命中平台功能提示词的对话直接静默，不回复任何内容。
                     </p>
                   </div>
                   <Switch

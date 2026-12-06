@@ -14,7 +14,11 @@ import {
   type Repository,
 } from "../db/repositories.js";
 import type { FetchLike, QQBotApiClient } from "../qq/client.js";
-import type { QQDispatchPayload } from "../qq/eventProcessor.js";
+import {
+  isBotAuthorPayload,
+  stripQQMessageMentions,
+  type QQDispatchPayload,
+} from "../qq/eventProcessor.js";
 import {
   renderChannelMonitoringImage,
   type RenderedMonitorImage,
@@ -79,12 +83,7 @@ export function validateAndComputeNextRunAt(
   return input.scheduleEnabled ? next.toISOString() : null;
 }
 
-export function stripQQMessageMentions(content: string): string {
-  return content
-    .replace(/<@!?\d+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+export { stripQQMessageMentions };
 
 export function matchMonitorKeywords(
   rawContent: string,
@@ -116,6 +115,13 @@ export function matchMonitorKeywords(
   return { matched: false, matchedKeyword: null, cleanedContent: cleaned };
 }
 
+export interface ChannelMonitorEventDispatchResult {
+  matched: boolean;
+  replied: boolean;
+  skippedByCooldown: boolean;
+  matchedKeywords: string[];
+}
+
 interface IncomingQQTargetContext {
   targetType: "group" | "c2c" | "channel" | "dms";
   targetId: string;
@@ -125,8 +131,9 @@ interface IncomingQQTargetContext {
 
 function extractIncomingTargetContext(payload: QQDispatchPayload): IncomingQQTargetContext | null {
   if (!payload.t || !payload.d) return null;
+  if (isBotAuthorPayload(payload.d)) return null;
   const content = typeof payload.d.content === "string" ? payload.d.content : "";
-  if (!content.trim()) return null;
+  if (!stripQQMessageMentions(content)) return null;
   const msgId = typeof payload.d.id === "string" ? payload.d.id : undefined;
 
   if (payload.t === "GROUP_AT_MESSAGE_CREATE" || payload.t === "GROUP_MESSAGE_CREATE") {
@@ -689,15 +696,27 @@ export class ChannelMonitorService {
   /**
    * Handles incoming QQ messages (Webhook or WebSocket) and checks whether any
    * enabled Channel Monitor task matches the configured trigger keywords.
-   * Returns true if at least one monitor task matched and was handled.
+   * Non-matching messages are ignored silently with zero outgoing QQ API calls.
    */
-  async handleIncomingQQEvent(bot: QQBotRow, payload: QQDispatchPayload): Promise<boolean> {
-    if (bot.enabled !== 1) return false;
+  async handleIncomingQQEvent(
+    bot: QQBotRow,
+    payload: QQDispatchPayload,
+  ): Promise<ChannelMonitorEventDispatchResult> {
+    const emptyResult: ChannelMonitorEventDispatchResult = {
+      matched: false,
+      replied: false,
+      skippedByCooldown: false,
+      matchedKeywords: [],
+    };
+    if (bot.enabled !== 1) return emptyResult;
     const ctx = extractIncomingTargetContext(payload);
-    if (!ctx) return false;
+    if (!ctx) return emptyResult;
 
     const tasks = this.repo.listChannelMonitorTasksByBot(bot.id);
     let anyMatched = false;
+    let repliedCount = 0;
+    let skippedByCooldownCount = 0;
+    const matchedKeywords: string[] = [];
 
     for (const task of tasks) {
       if (task.enabled !== 1 || task.keyword_trigger_enabled !== 1) continue;
@@ -719,6 +738,9 @@ export class ChannelMonitorService {
       }
 
       anyMatched = true;
+      if (!matchedKeywords.includes(match.matchedKeyword)) {
+        matchedKeywords.push(match.matchedKeyword);
+      }
 
       // Enforce per-(task, target) cooldown
       const cooldownSec = Math.max(0, Number(task.keyword_cooldown_seconds ?? 0));
@@ -726,6 +748,7 @@ export class ChannelMonitorService {
       const nowMs = Date.now();
       const lastTriggeredAt = this.keywordCooldowns.get(cooldownKey) ?? 0;
       if (cooldownSec > 0 && nowMs - lastTriggeredAt < cooldownSec * 1000) {
+        skippedByCooldownCount += 1;
         const remaining = Math.ceil((cooldownSec * 1000 - (nowMs - lastTriggeredAt)) / 1000);
         this.repo.insertChannelMonitorRun({
           taskId: task.id,
@@ -802,6 +825,8 @@ export class ChannelMonitorService {
           deliveryResults: [delivery],
         });
 
+        repliedCount += 1;
+
         this.repo.updateChannelMonitorTaskRuntime(task.id, {
           lastFetchedAt: snapshot.fetchedAt,
           lastSentAt: new Date().toISOString(),
@@ -840,6 +865,11 @@ export class ChannelMonitorService {
       }
     }
 
-    return anyMatched;
+    return {
+      matched: anyMatched,
+      replied: repliedCount > 0,
+      skippedByCooldown: anyMatched && repliedCount === 0 && skippedByCooldownCount > 0,
+      matchedKeywords,
+    };
   }
 }

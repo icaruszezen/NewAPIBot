@@ -3,7 +3,7 @@ import type { Repository } from "../db/repositories.js";
 import type { ChannelMonitorService } from "../monitor/monitorService.js";
 import type { QQBotApiClient } from "./client.js";
 import { QQ_OPCODES, QQ_WS_CLOSE_CODES } from "./constants.js";
-import { handleAutoReplyIfMatched, summarizeQQEvent, type QQDispatchPayload } from "./eventProcessor.js";
+import { dispatchIncomingQQEvent, summarizeQQEvent, type QQDispatchPayload } from "./eventProcessor.js";
 
 interface ManagedSocket {
   botId: string;
@@ -123,7 +123,10 @@ export class QQGatewayManager {
       if (state.stopped) return;
       try {
         const payload = JSON.parse(raw.toString("utf8")) as QQDispatchPayload;
-        void this.handleGatewayPayload(state, accessToken, payload);
+        void this.handleGatewayPayload(state, accessToken, payload).catch((err) => {
+          const message = err instanceof Error ? err.message : "WebSocket 事件处理异常";
+          this.repo.updateBotRuntime(state.botId, { lastError: `事件处理异常: ${message}` });
+        });
       } catch {
         // Ignore malformed frame
       }
@@ -266,7 +269,8 @@ export class QQGatewayManager {
           });
         }
 
-        this.repo.insertEventLog({
+        const baseSummary = summarizeQQEvent(eventType, payload.d);
+        const eventLogId = this.repo.insertEventLog({
           botId: bot.id,
           source: "websocket",
           opCode: payload.op,
@@ -274,16 +278,19 @@ export class QQGatewayManager {
           eventId: payload.id ?? null,
           signatureValid: null,
           status: "ok",
-          summary: summarizeQQEvent(eventType, payload.d),
+          summary: baseSummary,
           payload,
         });
 
-        const handledByMonitor = this.monitorService
-          ? await this.monitorService.handleIncomingQQEvent(bot, payload)
-          : false;
-        if (!handledByMonitor) {
-          await handleAutoReplyIfMatched(bot, payload, this.client, this.repo);
-        }
+        await dispatchIncomingQQEvent({
+          bot,
+          payload,
+          client: this.client,
+          repo: this.repo,
+          monitorService: this.monitorService,
+          eventLogId,
+          baseSummary,
+        });
         break;
       }
     }

@@ -5,7 +5,7 @@ import type { QQBotApiClient } from "../qq/client.js";
 import { QQ_OPCODES } from "../qq/constants.js";
 import { signQQCallbackValidation, verifyQQWebhookSignature } from "../qq/crypto.js";
 import {
-  handleAutoReplyIfMatched,
+  dispatchIncomingQQEvent,
   summarizeQQEvent,
   type QQDispatchPayload,
 } from "../qq/eventProcessor.js";
@@ -144,7 +144,8 @@ export function createQQWebhookRouter(
       lastError: null,
     });
 
-    repo.insertEventLog({
+    const baseSummary = summarizeQQEvent(eventType, payload.d);
+    const eventLogId = repo.insertEventLog({
       botId: bot.id,
       source: "webhook",
       opCode: Number(payload.op ?? 0),
@@ -152,24 +153,29 @@ export function createQQWebhookRouter(
       eventId: payload.id ?? null,
       signatureValid: true,
       status: "ok",
-      summary: summarizeQQEvent(eventType, payload.d),
+      summary: baseSummary,
       headers,
       payload,
       response: ack,
     });
 
-    // Respond immediately with OpCode 12 HTTP Callback ACK, process auto-reply asynchronously
+    // Respond immediately with OpCode 12 HTTP Callback ACK, then dispatch matched feature handlers asynchronously.
+    // Non-matching conversations are ignored silently without sending any QQ message.
     res.status(200).json(ack);
 
     if (payload.op === QQ_OPCODES.DISPATCH) {
-      void (async () => {
-        const handledByMonitor = monitorService
-          ? await monitorService.handleIncomingQQEvent(bot, payload)
-          : false;
-        if (!handledByMonitor) {
-          await handleAutoReplyIfMatched(bot, payload, qqClient, repo);
-        }
-      })();
+      void dispatchIncomingQQEvent({
+        bot,
+        payload,
+        client: qqClient,
+        repo,
+        monitorService,
+        eventLogId,
+        baseSummary,
+      }).catch((err) => {
+        const message = err instanceof Error ? err.message : "Webhook 事件处理异常";
+        repo.updateBotRuntime(bot.id, { lastError: `事件处理异常: ${message}` });
+      });
     }
   };
 
