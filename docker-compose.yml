@@ -1,0 +1,22 @@
+services:
+  newapibot:
+    build: .
+    container_name: newapibot
+    restart: unless-stopped
+    ports:
+      - "8080:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATA_DIR: /app/data
+      TRUST_PROXY: "true"
+      COOKIE_SECURE: "false"
+      # Optional: pre-seed administrator credentials on first boot
+      # ADMIN_USERNAME: admin
+      # ADMIN_PASSWORD: ChangeMeToStrongPassword123!
+      # PUBLIC_BASE_URL: https://bot.example.com
+    volumes:
+      - newapibot_data:/app/data
+
+volumes:
+  newapibot_data:
