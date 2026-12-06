@@ -64,12 +64,13 @@ npm test
 
 项目已配置 [`.github/workflows/docker.yml`](.github/workflows/docker.yml) 自动构建流水线，支持 `linux/amd64` 与 `linux/arm64` 多架构镜像：
 
-- **每次创建或更新 PR（`opened` / `synchronize` / `reopened`）自动触发**：
+- **每次 PR 合并时自动触发（`pull_request: [closed]` 且 `merged == true`）**：
+  - 自动跳过未合并直接关闭的 PR，仅在 PR 成功合并后触发，并检出目标分支的精确合并提交（`merge_commit_sha`）；
   - 并行执行 TypeScript 类型检查（`npm run typecheck`）、单元测试（`npm test`）与 Docker 镜像构建（启用 GitHub Actions Buildx 缓存）；
   - 启动真实容器执行冒烟测试（验证 `/api/health`、`GET /` SPA 静态页面与容器 `HEALTHCHECK`）；
-  - 对于本仓库 PR，校验通过后自动推送多架构预览镜像至 GHCR：`ghcr.io/icaruszezen/newapibot:pr-<PR编号>`（外部 Fork PR 会自动跳过推送以确保安全不报错）；
-  - 启用并发控制，PR 连续提交时自动取消旧的构建任务。
-- **合并至 `main` 分支或推送 `v*.*.*` 版本标签**：自动构建并推送多架构镜像至 `ghcr.io/icaruszezen/newapibot`（`latest`、`main`、`sha-<commit>` 及 SemVer 标签）。
+  - 校验通过后自动推送 `linux/amd64,linux/arm64` 多架构镜像至 GHCR（`ghcr.io/icaruszezen/newapibot`）：合并到默认分支 `main` 时推送 `main`、`latest`、`sha-<commit>` 标签，合并到其他目标分支时推送 `<目标分支>` 与 `sha-<commit>` 标签（不覆盖 `latest`）；
+  - 按目标分支排队执行并发控制（`cancel-in-progress: false`），避免连续合并 PR 时镜像标签互相抢占。
+- **推送 `v*.*.*` 版本标签**：自动构建并推送多架构 SemVer 标签镜像（`<major>.<minor>.<patch>`、`<major>.<minor>`、`sha-<commit>`）。
 - **手动触发**：支持在 GitHub Actions 页面通过 `workflow_dispatch` 手动触发构建与可选推送。
 
 ### 使用预构建镜像运行

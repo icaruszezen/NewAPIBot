@@ -2,10 +2,8 @@ name: Docker Build & Publish
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [closed]
   push:
-    branches:
-      - main
     tags:
       - "v*.*.*"
   workflow_dispatch:
@@ -16,8 +14,8 @@ on:
         default: true
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.base.ref || github.ref }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
@@ -27,11 +25,14 @@ jobs:
   verify:
     name: Typecheck & Test
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
     permissions:
       contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || '' }}
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v7
@@ -51,11 +52,14 @@ jobs:
   docker-build:
     name: Docker Build & Smoke Test
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
     permissions:
       contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || '' }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -65,13 +69,8 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=ref,event=pr
-            type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,prefix=sha-,enable=${{ github.event_name != 'pull_request' }}
-            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.revision=${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
 
       - name: Build Docker image (linux/amd64)
         uses: docker/build-push-action@v7
@@ -147,13 +146,15 @@ jobs:
     if: >-
       (github.event_name == 'push') ||
       (github.event_name == 'workflow_dispatch' && inputs.push) ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || '' }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -168,18 +169,44 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve target ref metadata
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            SAFE_BRANCH=$(printf '%s' "${PR_BASE_REF}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[.-]+|[.-]+$//g')
+            SHORT_SHA="${PR_MERGE_SHA:0:7}"
+            IS_DEFAULT=$([ "${PR_BASE_REF}" = "${DEFAULT_BRANCH}" ] && echo "true" || echo "false")
+            echo "branch_tag=${SAFE_BRANCH:-merged}" >> "${GITHUB_OUTPUT}"
+            echo "sha_tag=sha-${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+            echo "is_default_base=${IS_DEFAULT}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "branch_tag=unused" >> "${GITHUB_OUTPUT}"
+            echo "sha_tag=unused" >> "${GITHUB_OUTPUT}"
+            echo "is_default_base=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=ref,event=pr
+            type=raw,value=${{ steps.target.outputs.branch_tag }},enable=${{ github.event_name == 'pull_request' }}
+            type=raw,value=latest,enable=${{ steps.target.outputs.is_default_base == 'true' }}
+            type=raw,value=${{ steps.target.outputs.sha_tag }},enable=${{ github.event_name == 'pull_request' }}
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-,enable=${{ github.event_name != 'pull_request' }}
             type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.revision=${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
 
       - name: Build and push multi-arch Docker image
         id: build
