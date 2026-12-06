@@ -144,6 +144,168 @@ export interface PlatformSettings {
   sessionHours: number;
 }
 
+export type ChannelMonitorImageTheme = "light" | "dark";
+export type ChannelMonitorKeywordMatchMode = "contains" | "exact" | "prefix";
+export type ChannelMonitorKeywordScope = "all" | "targets_only";
+export type ChannelMonitorScheduleType = "interval" | "cron";
+export type ChannelMonitorTargetType = "group" | "c2c" | "channel";
+export type ChannelMonitorTaskStatus = "idle" | "ok" | "error";
+export type ChannelMonitorRunTriggerSource = "schedule" | "keyword" | "manual" | "preview";
+export type ChannelMonitorRunStatus = "success" | "partial" | "error" | "skipped";
+
+export interface ChannelMonitorTarget {
+  id: string;
+  targetType: ChannelMonitorTargetType;
+  targetId: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface ChannelMonitorSummary {
+  siteName: string;
+  total: number;
+  up: number;
+  degraded: number;
+  down: number;
+  unknown: number;
+  avgUptime: number | null;
+  avgTtftMs: number | null;
+  avgPingMs: number | null;
+  fetchedAt: string;
+}
+
+export interface ChannelMonitorDeliveryResult {
+  targetType: ChannelMonitorTargetType | "dms";
+  targetId: string;
+  label?: string;
+  ok: boolean;
+  messageId?: string;
+  traceId?: string;
+  error?: string;
+}
+
+export interface ChannelMonitorTaskView {
+  id: string;
+  name: string;
+  description: string;
+  botId: string;
+  botName: string;
+  botAppId: string;
+  botEnabled: boolean;
+  monitorPageUrl: string;
+  apiEndpointUrl: string;
+  enabled: boolean;
+  siteTitle: string;
+  imageTheme: ChannelMonitorImageTheme;
+  columns: number;
+  onlyAbnormal: boolean;
+  includeTextSummary: boolean;
+  keywordTriggerEnabled: boolean;
+  triggerKeywords: string[];
+  triggerKeywordsText: string;
+  keywordMatchMode: ChannelMonitorKeywordMatchMode;
+  keywordCooldownSeconds: number;
+  keywordScope: ChannelMonitorKeywordScope;
+  scheduleEnabled: boolean;
+  scheduleType: ChannelMonitorScheduleType;
+  scheduleIntervalMinutes: number;
+  scheduleCron: string;
+  scheduleTimezone: string;
+  scheduleOnlyOnAlert: boolean;
+  nextRunAt: string | null;
+  targets: ChannelMonitorTarget[];
+  lastFetchedAt: string | null;
+  lastSentAt: string | null;
+  lastStatus: ChannelMonitorTaskStatus;
+  lastError: string | null;
+  lastSummary: ChannelMonitorSummary | null;
+  runCount24h: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelMonitorRunView {
+  id: number;
+  taskId: string;
+  botId: string;
+  triggerSource: ChannelMonitorRunTriggerSource;
+  triggerDetail: string;
+  targetType: string | null;
+  targetId: string | null;
+  status: ChannelMonitorRunStatus;
+  monitorTotal: number;
+  monitorUp: number;
+  monitorDegraded: number;
+  monitorDown: number;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  imageBytes: number | null;
+  durationMs: number;
+  errorMessage: string | null;
+  deliveryResults: ChannelMonitorDeliveryResult[];
+  createdAt: string;
+}
+
+export interface ChannelMonitorBeat {
+  ts: number;
+  status: number;
+  ttft_ms: number;
+  request_total?: number;
+  request_up?: number;
+  request_slow?: number;
+  request_down?: number;
+}
+
+export interface ChannelMonitorItem {
+  id: string;
+  name: string;
+  model: string;
+  icon: string;
+  status: "up" | "degraded" | "down" | "unknown";
+  avg_ttft_ms: number;
+  ping_ms: number;
+  uptime: number | null;
+  beats: ChannelMonitorBeat[];
+}
+
+export interface ChannelMonitoringSnapshot {
+  pageUrl: string;
+  apiUrl: string;
+  siteName: string;
+  newApiVersion?: string;
+  enabled: boolean;
+  sampleWindowSeconds: number;
+  beatLimit: number;
+  fetchedAt: string;
+  monitors: ChannelMonitorItem[];
+  stats: {
+    total: number;
+    up: number;
+    degraded: number;
+    down: number;
+    unknown: number;
+    avgUptime: number | null;
+    avgTtftMs: number | null;
+    avgPingMs: number | null;
+  };
+}
+
+export interface RenderedImageMeta {
+  dataUrl: string;
+  width: number;
+  height: number;
+  bytes: number;
+  displayedMonitors: number;
+}
+
+export interface DiscoveredQQTarget {
+  targetType: ChannelMonitorTargetType;
+  targetId: string;
+  lastEventType: string;
+  lastSeenAt: string;
+  sampleSummary: string;
+}
+
 export interface OverviewResponse {
   metrics: {
     totalBots: number;
@@ -153,8 +315,13 @@ export interface OverviewResponse {
     events24h: number;
     rejectedEvents24h: number;
     activeSessions: number;
+    totalMonitors: number;
+    enabledMonitors: number;
+    scheduledMonitors: number;
+    monitorRuns24h: number;
   };
   bots: QQBotView[];
+  channelMonitors: ChannelMonitorTaskView[];
   recentEvents: QQEventLog[];
   recentAudits: AuditLog[];
   settings: PlatformSettings;
@@ -370,6 +537,167 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  // Channel Monitors
+  listChannelMonitors: () =>
+    requestJson<{ tasks: ChannelMonitorTaskView[] }>("/api/admin/channel-monitors"),
+  getChannelMonitor: (id: string) =>
+    requestJson<{
+      task: ChannelMonitorTaskView;
+      recentRuns: ChannelMonitorRunView[];
+      totalRuns: number;
+    }>(`/api/admin/channel-monitors/${encodeURIComponent(id)}`),
+  probeChannelMonitor: (payload: {
+    monitorPageUrl: string;
+    siteTitle?: string;
+    imageTheme?: ChannelMonitorImageTheme;
+    columns?: number;
+    onlyAbnormal?: boolean;
+    timeZone?: string;
+  }) =>
+    requestJson<{
+      endpoints: {
+        normalizedPageUrl: string;
+        statusApiUrl: string;
+        siteStatusApiUrl: string;
+        hostname: string;
+        displayPath: string;
+      };
+      snapshot: ChannelMonitoringSnapshot;
+      caption: string;
+      image: RenderedImageMeta;
+    }>("/api/admin/channel-monitors/probe", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  createChannelMonitor: (payload: {
+    name: string;
+    description?: string;
+    botId: string;
+    monitorPageUrl: string;
+    enabled: boolean;
+    siteTitle?: string;
+    imageTheme: ChannelMonitorImageTheme;
+    columns: number;
+    onlyAbnormal: boolean;
+    includeTextSummary: boolean;
+    keywordTriggerEnabled: boolean;
+    triggerKeywordsText: string;
+    keywordMatchMode: ChannelMonitorKeywordMatchMode;
+    keywordCooldownSeconds: number;
+    keywordScope: ChannelMonitorKeywordScope;
+    scheduleEnabled: boolean;
+    scheduleType: ChannelMonitorScheduleType;
+    scheduleIntervalMinutes: number;
+    scheduleCron: string;
+    scheduleTimezone: string;
+    scheduleOnlyOnAlert: boolean;
+    targets: Array<{
+      id?: string;
+      targetType: ChannelMonitorTargetType;
+      targetId: string;
+      label: string;
+      enabled: boolean;
+    }>;
+  }) =>
+    requestJson<{ task: ChannelMonitorTaskView }>("/api/admin/channel-monitors", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateChannelMonitor: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      description: string;
+      botId: string;
+      monitorPageUrl: string;
+      enabled: boolean;
+      siteTitle: string;
+      imageTheme: ChannelMonitorImageTheme;
+      columns: number;
+      onlyAbnormal: boolean;
+      includeTextSummary: boolean;
+      keywordTriggerEnabled: boolean;
+      triggerKeywordsText: string;
+      keywordMatchMode: ChannelMonitorKeywordMatchMode;
+      keywordCooldownSeconds: number;
+      keywordScope: ChannelMonitorKeywordScope;
+      scheduleEnabled: boolean;
+      scheduleType: ChannelMonitorScheduleType;
+      scheduleIntervalMinutes: number;
+      scheduleCron: string;
+      scheduleTimezone: string;
+      scheduleOnlyOnAlert: boolean;
+      targets: Array<{
+        id?: string;
+        targetType: ChannelMonitorTargetType;
+        targetId: string;
+        label: string;
+        enabled: boolean;
+      }>;
+    }>,
+  ) =>
+    requestJson<{ task: ChannelMonitorTaskView }>(
+      `/api/admin/channel-monitors/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    ),
+  deleteChannelMonitor: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/admin/channel-monitors/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  renderChannelMonitor: (
+    id: string,
+    payload: {
+      theme?: ChannelMonitorImageTheme;
+      columns?: number;
+      onlyAbnormal?: boolean;
+      forceRefresh?: boolean;
+    } = {},
+  ) =>
+    requestJson<{
+      task: ChannelMonitorTaskView;
+      snapshot: ChannelMonitoringSnapshot;
+      caption: string;
+      image: RenderedImageMeta;
+    }>(`/api/admin/channel-monitors/${encodeURIComponent(id)}/render`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  sendChannelMonitor: (
+    id: string,
+    payload: { targetId?: string; targetType?: ChannelMonitorTargetType } = {},
+  ) =>
+    requestJson<{
+      ok: boolean;
+      run: ChannelMonitorRunView;
+      deliveryResults: ChannelMonitorDeliveryResult[];
+      task: ChannelMonitorTaskView;
+    }>(`/api/admin/channel-monitors/${encodeURIComponent(id)}/send`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  testChannelMonitorKeyword: (id: string, sampleText: string) =>
+    requestJson<{
+      matched: boolean;
+      matchedKeyword: string | null;
+      cleanedContent: string;
+      keywordTriggerEnabled: boolean;
+      matchMode: ChannelMonitorKeywordMatchMode;
+    }>(`/api/admin/channel-monitors/${encodeURIComponent(id)}/test-keyword`, {
+      method: "POST",
+      body: JSON.stringify({ sampleText }),
+    }),
+  listChannelMonitorRuns: (id: string, limit = 30, offset = 0) =>
+    requestJson<{ items: ChannelMonitorRunView[]; total: number }>(
+      `/api/admin/channel-monitors/${encodeURIComponent(id)}/runs?limit=${limit}&offset=${offset}`,
+    ),
+  discoverBotTargets: (botId: string) =>
+    requestJson<{ botId: string; botName: string; targets: DiscoveredQQTarget[] }>(
+      `/api/admin/channel-monitors/discover-targets/${encodeURIComponent(botId)}`,
+    ),
 
   // Settings
   getSettings: () => requestJson<{ settings: PlatformSettings }>("/api/admin/settings"),

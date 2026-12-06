@@ -1,5 +1,6 @@
 import WebSocket from "ws";
 import type { Repository } from "../db/repositories.js";
+import type { ChannelMonitorService } from "../monitor/monitorService.js";
 import type { QQBotApiClient } from "./client.js";
 import { QQ_OPCODES, QQ_WS_CLOSE_CODES } from "./constants.js";
 import { handleAutoReplyIfMatched, summarizeQQEvent, type QQDispatchPayload } from "./eventProcessor.js";
@@ -24,6 +25,7 @@ export class QQGatewayManager {
   constructor(
     private readonly repo: Repository,
     private readonly client: QQBotApiClient,
+    private readonly monitorService?: ChannelMonitorService,
   ) {}
 
   startBackgroundLoops(): void {
@@ -276,7 +278,12 @@ export class QQGatewayManager {
           payload,
         });
 
-        await handleAutoReplyIfMatched(bot, payload, this.client, this.repo);
+        const handledByMonitor = this.monitorService
+          ? await this.monitorService.handleIncomingQQEvent(bot, payload)
+          : false;
+        if (!handledByMonitor) {
+          await handleAutoReplyIfMatched(bot, payload, this.client, this.repo);
+        }
         break;
       }
     }

@@ -7,10 +7,12 @@ import { loadConfig, type AppConfig } from "./config.js";
 import { openDatabase } from "./db/database.js";
 import { Repository } from "./db/repositories.js";
 import { createRequireAdminMiddleware } from "./middleware/auth.js";
+import { ChannelMonitorService } from "./monitor/monitorService.js";
 import { QQBotApiClient, type FetchLike } from "./qq/client.js";
 import { QQGatewayManager } from "./qq/gatewayManager.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createBotsRouter } from "./routes/bots.js";
+import { createChannelMonitorsRouter } from "./routes/channelMonitors.js";
 import { createEventsRouter } from "./routes/events.js";
 import { createQQWebhookRouter } from "./routes/qqWebhook.js";
 import { createSettingsRouter } from "./routes/settings.js";
@@ -24,6 +26,7 @@ export interface AppInstance {
   repo: Repository;
   qqClient: QQBotApiClient;
   gatewayManager: QQGatewayManager;
+  monitorService: ChannelMonitorService;
   close: () => void;
 }
 
@@ -38,7 +41,8 @@ export function createApp(options: CreateAppOptions = {}): AppInstance {
   const cipher = SecretCipher.fromConfig(config.dataDir, config.encryptionKey);
   const repo = new Repository(db, cipher);
   const qqClient = new QQBotApiClient(repo, options.fetchImpl);
-  const gatewayManager = new QQGatewayManager(repo, qqClient);
+  const monitorService = new ChannelMonitorService(repo, qqClient, options.fetchImpl);
+  const gatewayManager = new QQGatewayManager(repo, qqClient, monitorService);
   const rateLimiter = new LoginRateLimiter();
 
   // Optional environment-driven bootstrap for headless/container deployments
@@ -97,15 +101,38 @@ export function createApp(options: CreateAppOptions = {}): AppInstance {
     });
   });
 
+  // Short-lived public PNG delivery endpoint (random 144-bit token, 5-min TTL) for optional QQ URL fallback
+  app.get("/api/public/media/:filename", (req, res) => {
+    const filename = req.params.filename;
+    const match = /^([a-f0-9]{36})\.png$/.exec(filename);
+    if (!match) {
+      res.status(404).end();
+      return;
+    }
+    const png = monitorService.getEphemeralImage(match[1]!);
+    if (!png) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader("Content-Type", "image/png");
+    res.setHeader("Cache-Control", "private, max-age=60");
+    res.send(png);
+  });
+
   // Public auth endpoints (login, one-time setup, status, logout) + authenticated profile/session subroutes
   app.use("/api/auth", createAuthRouter(repo, config, rateLimiter));
 
   // Public QQ Open Platform Bot API v2 Webhook receiver (verified via Ed25519 signature)
-  app.use("/api/qq/webhook", createQQWebhookRouter(repo, qqClient));
+  app.use("/api/qq/webhook", createQQWebhookRouter(repo, qqClient, monitorService));
 
   // Strictly Admin-Only Management API
   const requireAdmin = createRequireAdminMiddleware(repo);
   app.use("/api/admin/bots", requireAdmin, createBotsRouter(repo, qqClient, gatewayManager));
+  app.use(
+    "/api/admin/channel-monitors",
+    requireAdmin,
+    createChannelMonitorsRouter(repo, monitorService),
+  );
   app.use("/api/admin/settings", requireAdmin, createSettingsRouter(repo));
   app.use("/api/admin", requireAdmin, createEventsRouter(repo));
 
@@ -134,6 +161,7 @@ export function createApp(options: CreateAppOptions = {}): AppInstance {
 
   if (config.enableBackgroundWorkers) {
     gatewayManager.startBackgroundLoops();
+    monitorService.startScheduler();
   }
 
   return {
@@ -142,7 +170,9 @@ export function createApp(options: CreateAppOptions = {}): AppInstance {
     repo,
     qqClient,
     gatewayManager,
+    monitorService,
     close: () => {
+      monitorService.stopScheduler();
       gatewayManager.shutdownAll();
       db.close();
     },

@@ -20,7 +20,13 @@
 - **WebSocket Gateway 长连接模式**：支持 `/gateway/bot` 获取接入点与分片建议，内置 `OpCode 10 Hello`、`OpCode 2 Identify`、心跳保活与延迟监测、`OpCode 6 Resume` 断线恢复，以及可视化 Intents 位掩码勾选器。
 - **内置诊断与自检工具**：一键执行 API v2 三步连通测试（AccessToken → `GET /users/@me` → `GET /gateway/bot`，展示 `err_code` 与 `X-Tps-trace-ID`），并支持在后台直接模拟 `OpCode 13` 回调验证与 `OpCode 0` 签名事件推送。
 
-### 3. 现代化 shadcn/ui 管理界面
+### 3. NewAPI 渠道监控与 QQ 图片推送
+- **渠道监控页面直连解析**：直接填入任意 New API 的公开渠道监控页面地址（如 `https://esa.ezaigc.cn/channel-monitoring`），系统自动解析对应的 `/api/channel-monitoring/status` 与站点元数据，支持在新建表单内实时探测与效果预览。
+- **高分屏渠道监控卡片图渲染**：内置轻量级 SVG→PNG 引擎（`@resvg/resvg-js`），无需启动 Chromium，精准复刻 New API 渠道卡片（供应商图标、状态标签、首字延迟 TTFT、端点延迟 Ping、动态色谱成功率、近 60 节点可用性趋势柱状图），支持浅色 / 暗黑双主题、2/3/4 列布局及「仅渲染异常渠道」模式。
+- **QQ 富媒体图片推送**：完整实现 QQ Bot API v2 群聊 / 单聊两步富媒体直传（`POST /v2/groups|users/{openid}/files` + `msg_type: 7`）以及频道子频道 `multipart/form-data` `file_image` 上传，同时提供临时签名 URL 兜底机制与从 Bot 事件日志自动发现推送目标。
+- **定时发送 + 关键词触发**：支持固定分钟间隔与标准 5 段 Cron 表达式（支持 `Asia/Shanghai` 等 IANA 时区及「仅异常时推送」开关）；支持在群聊 @、单聊及频道中配置多关键词（包含/精确/前缀匹配）与防刷屏冷却，即发即回最新监控图。
+
+### 4. 现代化 shadcn/ui 管理界面
 - 基于 Tailwind CSS v4 + Radix UI + shadcn/ui（New York 风格），支持浅色 / 深色主题切换与移动端响应式侧边栏。
 
 ## 快速开始

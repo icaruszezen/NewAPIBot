@@ -266,6 +266,74 @@ export class QQBotApiClient {
     };
   }
 
+  async requestOpenApiMultipart<T>(
+    bot: QQBotRow,
+    path: string,
+    formData: FormData,
+    opts: { accessToken?: string } = {},
+  ): Promise<{ data: T; latencyMs: number; traceId?: string }> {
+    const token = opts.accessToken ?? (await this.getAccessToken(bot)).accessToken;
+    const baseUrl = this.getApiBaseUrl(bot).replace(/\/+$/, "");
+    const url = `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+    const started = Date.now();
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: "POST",
+        headers: {
+          Authorization: `QQBot ${token}`,
+        },
+        body: formData,
+        signal: AbortSignal.timeout(25_000),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "网络请求失败";
+      throw new QQApiError(`调用 QQ OpenAPI 上传失败 (${path}): ${msg}`, { statusCode: 0 });
+    }
+
+    const latencyMs = Date.now() - started;
+    const headerTraceId = response.headers.get("x-tps-trace-id") ?? undefined;
+    const rawText = await response.text();
+    let parsed: Record<string, unknown> = {};
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText) as Record<string, unknown>;
+      } catch {
+        throw new QQApiError(`QQ OpenAPI 返回非 JSON 响应 (HTTP ${response.status})`, {
+          statusCode: response.status,
+          traceId: headerTraceId,
+        });
+      }
+    }
+
+    const traceId = (typeof parsed.trace_id === "string" ? parsed.trace_id : undefined) ?? headerTraceId;
+    const errCode =
+      typeof parsed.err_code === "number"
+        ? parsed.err_code
+        : typeof parsed.code === "number"
+          ? parsed.code
+          : undefined;
+
+    if (!response.ok || (errCode !== undefined && errCode !== 0)) {
+      const message =
+        typeof parsed.message === "string" && parsed.message
+          ? parsed.message
+          : `QQ OpenAPI 上传调用失败 (HTTP ${response.status})`;
+      throw new QQApiError(message, {
+        statusCode: response.status,
+        errCode,
+        traceId,
+      });
+    }
+
+    return {
+      data: parsed as T,
+      latencyMs,
+      traceId,
+    };
+  }
+
   async fetchBotProfile(bot: QQBotRow, accessToken?: string) {
     return this.requestOpenApi<QQBotProfile>(bot, "/users/@me", { accessToken });
   }
@@ -274,10 +342,73 @@ export class QQBotApiClient {
     return this.requestOpenApi<QQGatewayBotInfo>(bot, "/gateway/bot", { accessToken });
   }
 
+  async uploadC2CMedia(
+    bot: QQBotRow,
+    openId: string,
+    payload: {
+      file_type: 1 | 2 | 3 | 4;
+      file_name?: string;
+      file_data?: string;
+      url?: string;
+      srv_send_msg?: boolean;
+    },
+  ) {
+    return this.requestOpenApi<{
+      file_uuid?: string;
+      file_info: string;
+      ttl?: number;
+      id?: string;
+    }>(bot, `/v2/users/${encodeURIComponent(openId)}/files`, {
+      method: "POST",
+      body: {
+        file_type: payload.file_type,
+        srv_send_msg: payload.srv_send_msg ?? false,
+        ...(payload.file_name ? { file_name: payload.file_name } : {}),
+        ...(payload.file_data ? { file_data: payload.file_data } : {}),
+        ...(payload.url ? { url: payload.url } : {}),
+      },
+    });
+  }
+
+  async uploadGroupMedia(
+    bot: QQBotRow,
+    groupOpenId: string,
+    payload: {
+      file_type: 1 | 2 | 3 | 4;
+      file_name?: string;
+      file_data?: string;
+      url?: string;
+      srv_send_msg?: boolean;
+    },
+  ) {
+    return this.requestOpenApi<{
+      file_uuid?: string;
+      file_info: string;
+      ttl?: number;
+      id?: string;
+    }>(bot, `/v2/groups/${encodeURIComponent(groupOpenId)}/files`, {
+      method: "POST",
+      body: {
+        file_type: payload.file_type,
+        srv_send_msg: payload.srv_send_msg ?? false,
+        ...(payload.file_name ? { file_name: payload.file_name } : {}),
+        ...(payload.file_data ? { file_data: payload.file_data } : {}),
+        ...(payload.url ? { url: payload.url } : {}),
+      },
+    });
+  }
+
   async sendC2CMessage(
     bot: QQBotRow,
     openId: string,
-    payload: { content: string; msg_type?: number; msg_id?: string; msg_seq?: number },
+    payload: {
+      content?: string;
+      msg_type?: number;
+      media?: { file_info: string };
+      msg_id?: string;
+      event_id?: string;
+      msg_seq?: number;
+    },
   ) {
     return this.requestOpenApi<{ id: string; timestamp: string }>(
       bot,
@@ -285,9 +416,11 @@ export class QQBotApiClient {
       {
         method: "POST",
         body: {
-          content: payload.content,
+          content: payload.content ?? "",
           msg_type: payload.msg_type ?? 0,
-          msg_id: payload.msg_id,
+          ...(payload.media ? { media: payload.media } : {}),
+          ...(payload.msg_id ? { msg_id: payload.msg_id } : {}),
+          ...(payload.event_id ? { event_id: payload.event_id } : {}),
           msg_seq: payload.msg_seq ?? 1,
         },
       },
@@ -297,7 +430,14 @@ export class QQBotApiClient {
   async sendGroupMessage(
     bot: QQBotRow,
     groupOpenId: string,
-    payload: { content: string; msg_type?: number; msg_id?: string; msg_seq?: number },
+    payload: {
+      content?: string;
+      msg_type?: number;
+      media?: { file_info: string };
+      msg_id?: string;
+      event_id?: string;
+      msg_seq?: number;
+    },
   ) {
     return this.requestOpenApi<{ id: string; timestamp: string }>(
       bot,
@@ -305,9 +445,11 @@ export class QQBotApiClient {
       {
         method: "POST",
         body: {
-          content: payload.content,
+          content: payload.content ?? "",
           msg_type: payload.msg_type ?? 0,
-          msg_id: payload.msg_id,
+          ...(payload.media ? { media: payload.media } : {}),
+          ...(payload.msg_id ? { msg_id: payload.msg_id } : {}),
+          ...(payload.event_id ? { event_id: payload.event_id } : {}),
           msg_seq: payload.msg_seq ?? 1,
         },
       },
@@ -317,7 +459,7 @@ export class QQBotApiClient {
   async sendChannelMessage(
     bot: QQBotRow,
     channelId: string,
-    payload: { content: string; msg_id?: string },
+    payload: { content: string; msg_id?: string; image?: string },
   ) {
     return this.requestOpenApi<{ id: string; timestamp: string }>(
       bot,
@@ -327,6 +469,170 @@ export class QQBotApiClient {
         body: payload,
       },
     );
+  }
+
+  async sendC2CImage(
+    bot: QQBotRow,
+    openId: string,
+    imageBuffer: Buffer,
+    opts: {
+      caption?: string;
+      fileName?: string;
+      msgId?: string;
+      msgSeq?: number;
+      fallbackImageUrl?: string;
+    } = {},
+  ) {
+    const fileName = opts.fileName ?? "channel-monitoring.png";
+    let fileInfo = "";
+    try {
+      const upload = await this.uploadC2CMedia(bot, openId, {
+        file_type: 1,
+        file_name: fileName,
+        file_data: imageBuffer.toString("base64"),
+        srv_send_msg: false,
+      });
+      fileInfo = upload.data.file_info;
+    } catch (err) {
+      if (!opts.fallbackImageUrl) throw err;
+      const upload = await this.uploadC2CMedia(bot, openId, {
+        file_type: 1,
+        url: opts.fallbackImageUrl,
+        srv_send_msg: false,
+      });
+      fileInfo = upload.data.file_info;
+    }
+
+    if (!fileInfo) {
+      throw new QQApiError("QQ 单聊富媒体上传未返回有效的 file_info", { statusCode: 502 });
+    }
+
+    return this.sendC2CMessage(bot, openId, {
+      content: opts.caption ?? "",
+      msg_type: 7,
+      media: { file_info: fileInfo },
+      msg_id: opts.msgId,
+      msg_seq: opts.msgSeq ?? 1,
+    });
+  }
+
+  async sendGroupImage(
+    bot: QQBotRow,
+    groupOpenId: string,
+    imageBuffer: Buffer,
+    opts: {
+      caption?: string;
+      fileName?: string;
+      msgId?: string;
+      msgSeq?: number;
+      fallbackImageUrl?: string;
+    } = {},
+  ) {
+    const fileName = opts.fileName ?? "channel-monitoring.png";
+    let fileInfo = "";
+    try {
+      const upload = await this.uploadGroupMedia(bot, groupOpenId, {
+        file_type: 1,
+        file_name: fileName,
+        file_data: imageBuffer.toString("base64"),
+        srv_send_msg: false,
+      });
+      fileInfo = upload.data.file_info;
+    } catch (err) {
+      if (!opts.fallbackImageUrl) throw err;
+      const upload = await this.uploadGroupMedia(bot, groupOpenId, {
+        file_type: 1,
+        url: opts.fallbackImageUrl,
+        srv_send_msg: false,
+      });
+      fileInfo = upload.data.file_info;
+    }
+
+    if (!fileInfo) {
+      throw new QQApiError("QQ 群聊富媒体上传未返回有效的 file_info", { statusCode: 502 });
+    }
+
+    return this.sendGroupMessage(bot, groupOpenId, {
+      content: opts.caption ?? "",
+      msg_type: 7,
+      media: { file_info: fileInfo },
+      msg_id: opts.msgId,
+      msg_seq: opts.msgSeq ?? 1,
+    });
+  }
+
+  async sendChannelImage(
+    bot: QQBotRow,
+    channelId: string,
+    imageBuffer: Buffer,
+    opts: { caption?: string; fileName?: string; msgId?: string } = {},
+  ) {
+    const form = new FormData();
+    form.append(
+      "file_image",
+      new Blob([Uint8Array.from(imageBuffer)], { type: "image/png" }),
+      opts.fileName ?? "channel-monitoring.png",
+    );
+    if (opts.caption) {
+      form.append("content", opts.caption);
+    }
+    if (opts.msgId) {
+      form.append("msg_id", opts.msgId);
+    }
+    return this.requestOpenApiMultipart<{ id: string; timestamp?: string }>(
+      bot,
+      `/channels/${encodeURIComponent(channelId)}/messages`,
+      form,
+    );
+  }
+
+  async sendGuildDirectImage(
+    bot: QQBotRow,
+    guildId: string,
+    imageBuffer: Buffer,
+    opts: { caption?: string; fileName?: string; msgId?: string } = {},
+  ) {
+    const form = new FormData();
+    form.append(
+      "file_image",
+      new Blob([Uint8Array.from(imageBuffer)], { type: "image/png" }),
+      opts.fileName ?? "channel-monitoring.png",
+    );
+    if (opts.caption) {
+      form.append("content", opts.caption);
+    }
+    if (opts.msgId) {
+      form.append("msg_id", opts.msgId);
+    }
+    return this.requestOpenApiMultipart<{ id: string; timestamp?: string }>(
+      bot,
+      `/dms/${encodeURIComponent(guildId)}/messages`,
+      form,
+    );
+  }
+
+  async sendTargetImage(
+    bot: QQBotRow,
+    target: { targetType: "group" | "c2c" | "channel" | "dms"; targetId: string },
+    imageBuffer: Buffer,
+    opts: {
+      caption?: string;
+      fileName?: string;
+      msgId?: string;
+      msgSeq?: number;
+      fallbackImageUrl?: string;
+    } = {},
+  ) {
+    switch (target.targetType) {
+      case "group":
+        return this.sendGroupImage(bot, target.targetId, imageBuffer, opts);
+      case "c2c":
+        return this.sendC2CImage(bot, target.targetId, imageBuffer, opts);
+      case "channel":
+        return this.sendChannelImage(bot, target.targetId, imageBuffer, opts);
+      case "dms":
+        return this.sendGuildDirectImage(bot, target.targetId, imageBuffer, opts);
+    }
   }
 
   async testBotConnectivity(botId: string): Promise<QQConnectivityReport> {

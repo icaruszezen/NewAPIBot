@@ -4,6 +4,7 @@ import {
   Activity,
   Bot,
   ExternalLink,
+  HeartPulse,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -34,6 +35,7 @@ import { cn } from "@/lib/utils";
 const NAV_ITEMS = [
   { to: "/", label: "概览控制台", icon: LayoutDashboard, exact: true },
   { to: "/bots", label: "QQ Bot 接入", icon: Bot, exact: false },
+  { to: "/channel-monitors", label: "NewAPI 渠道监控", icon: HeartPulse, exact: false },
   { to: "/events", label: "事件回调日志", icon: Activity, exact: false },
   { to: "/security", label: "管理员与安全", icon: ShieldCheck, exact: false },
   { to: "/settings", label: "平台设置", icon: Settings, exact: false },
@@ -43,6 +45,8 @@ function getPageTitle(pathname: string): string {
   if (pathname === "/") return "概览控制台";
   if (pathname.startsWith("/bots/")) return "QQ Bot 详情与诊断";
   if (pathname.startsWith("/bots")) return "QQ 开放平台 Bot 管理";
+  if (pathname.startsWith("/channel-monitors/")) return "渠道监控详情与图片预览";
+  if (pathname.startsWith("/channel-monitors")) return "NewAPI 渠道监控";
   if (pathname.startsWith("/events")) return "Webhook / WebSocket 事件日志";
   if (pathname.startsWith("/security")) return "管理员账号与安全中心";
   if (pathname.startsWith("/settings")) return "平台全局设置";
@@ -70,7 +74,7 @@ export function AdminLayout() {
       <div className="px-2.5 pb-1.5 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
         核心管理
       </div>
-      {NAV_ITEMS.slice(0, 3).map((item) => {
+      {NAV_ITEMS.slice(0, 4).map((item) => {
         const Icon = item.icon;
         const active = isNavActive(item.to, item.exact);
         return (
@@ -96,7 +100,7 @@ export function AdminLayout() {
       <div className="px-2.5 pb-1.5 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
         系统与安全
       </div>
-      {NAV_ITEMS.slice(3).map((item) => {
+      {NAV_ITEMS.slice(4).map((item) => {
         const Icon = item.icon;
         const active = isNavActive(item.to, item.exact);
         return (

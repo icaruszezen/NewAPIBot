@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import type { QQBotRow, Repository } from "../db/repositories.js";
+import type { ChannelMonitorService } from "../monitor/monitorService.js";
 import type { QQBotApiClient } from "../qq/client.js";
 import { QQ_OPCODES } from "../qq/constants.js";
 import { signQQCallbackValidation, verifyQQWebhookSignature } from "../qq/crypto.js";
@@ -27,7 +28,11 @@ function extractRelevantHeaders(req: Request): Record<string, string> {
   return result;
 }
 
-export function createQQWebhookRouter(repo: Repository, qqClient: QQBotApiClient): Router {
+export function createQQWebhookRouter(
+  repo: Repository,
+  qqClient: QQBotApiClient,
+  monitorService?: ChannelMonitorService,
+): Router {
   const router = Router();
 
   const handleWebhook = (req: Request, res: Response, bot: QQBotRow | null): void => {
@@ -157,7 +162,14 @@ export function createQQWebhookRouter(repo: Repository, qqClient: QQBotApiClient
     res.status(200).json(ack);
 
     if (payload.op === QQ_OPCODES.DISPATCH) {
-      void handleAutoReplyIfMatched(bot, payload, qqClient, repo);
+      void (async () => {
+        const handledByMonitor = monitorService
+          ? await monitorService.handleIncomingQQEvent(bot, payload)
+          : false;
+        if (!handledByMonitor) {
+          await handleAutoReplyIfMatched(bot, payload, qqClient, repo);
+        }
+      })();
     }
   };
 

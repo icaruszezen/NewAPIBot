@@ -123,5 +123,68 @@ function migrateSchema(db: AppDatabase): void {
       value TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS channel_monitor_tasks (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      bot_id TEXT NOT NULL,
+      monitor_page_url TEXT NOT NULL,
+      api_endpoint_url TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      site_title TEXT NOT NULL DEFAULT '',
+      image_theme TEXT NOT NULL DEFAULT 'light' CHECK (image_theme IN ('light', 'dark')),
+      columns INTEGER NOT NULL DEFAULT 3,
+      only_abnormal INTEGER NOT NULL DEFAULT 0,
+      include_text_summary INTEGER NOT NULL DEFAULT 1,
+      keyword_trigger_enabled INTEGER NOT NULL DEFAULT 1,
+      trigger_keywords TEXT NOT NULL DEFAULT '渠道监控,渠道状态,/monitor',
+      keyword_match_mode TEXT NOT NULL DEFAULT 'contains' CHECK (keyword_match_mode IN ('contains', 'exact', 'prefix')),
+      keyword_cooldown_seconds INTEGER NOT NULL DEFAULT 30,
+      keyword_scope TEXT NOT NULL DEFAULT 'all' CHECK (keyword_scope IN ('all', 'targets_only')),
+      schedule_enabled INTEGER NOT NULL DEFAULT 0,
+      schedule_type TEXT NOT NULL DEFAULT 'interval' CHECK (schedule_type IN ('interval', 'cron')),
+      schedule_interval_minutes INTEGER NOT NULL DEFAULT 60,
+      schedule_cron TEXT NOT NULL DEFAULT '0 */1 * * *',
+      schedule_timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+      schedule_only_on_alert INTEGER NOT NULL DEFAULT 0,
+      next_run_at TEXT,
+      targets_json TEXT NOT NULL DEFAULT '[]',
+      last_fetched_at TEXT,
+      last_sent_at TEXT,
+      last_status TEXT NOT NULL DEFAULT 'idle' CHECK (last_status IN ('idle', 'ok', 'error')),
+      last_error TEXT,
+      last_summary_json TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (bot_id) REFERENCES qq_bots(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_channel_monitor_tasks_bot_id ON channel_monitor_tasks(bot_id);
+    CREATE INDEX IF NOT EXISTS idx_channel_monitor_tasks_schedule ON channel_monitor_tasks(enabled, schedule_enabled, next_run_at);
+
+    CREATE TABLE IF NOT EXISTS channel_monitor_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id TEXT NOT NULL,
+      bot_id TEXT NOT NULL,
+      trigger_source TEXT NOT NULL CHECK (trigger_source IN ('schedule', 'keyword', 'manual', 'preview')),
+      trigger_detail TEXT NOT NULL DEFAULT '',
+      target_type TEXT,
+      target_id TEXT,
+      status TEXT NOT NULL CHECK (status IN ('success', 'partial', 'error', 'skipped')),
+      monitor_total INTEGER NOT NULL DEFAULT 0,
+      monitor_up INTEGER NOT NULL DEFAULT 0,
+      monitor_degraded INTEGER NOT NULL DEFAULT 0,
+      monitor_down INTEGER NOT NULL DEFAULT 0,
+      image_width INTEGER,
+      image_height INTEGER,
+      image_bytes INTEGER,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      error_message TEXT,
+      delivery_results_json TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (task_id) REFERENCES channel_monitor_tasks(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_channel_monitor_runs_task_created ON channel_monitor_runs(task_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_channel_monitor_runs_created ON channel_monitor_runs(created_at DESC);
   `);
 }
