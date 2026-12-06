@@ -1,0 +1,247 @@
+name: Docker Build & Publish
+
+on:
+  pull_request:
+    types: [closed]
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      push:
+        description: "Push multi-arch image to GitHub Container Registry (ghcr.io)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.base.ref || github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  verify:
+    name: Typecheck & Test
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || '' }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run unit tests
+        run: npm test
+
+  docker-build:
+    name: Docker Build & Smoke Test
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || '' }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
+
+      - name: Build Docker image (linux/amd64)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: newapibot:ci-test
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test built container
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE=$(docker images newapibot:ci-test --format "{{.Size}}")
+          echo "Built image size: ${IMAGE_SIZE}"
+
+          docker run -d --name newapibot-smoke -p 18080:3000 newapibot:ci-test
+
+          echo "Waiting for /api/health endpoint..."
+          HEALTH_READY=false
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18080/api/health > /tmp/health.json 2>/dev/null; then
+              HEALTH_READY=true
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "${HEALTH_READY}" != "true" ]; then
+            echo "Container failed to pass /api/health check in time."
+            exit 1
+          fi
+
+          cat /tmp/health.json
+          echo ""
+          grep -q '"status":"ok"' /tmp/health.json
+          grep -q '"service":"NewAPIBot"' /tmp/health.json
+
+          # Verify compiled React SPA is served on /
+          curl -fsS http://127.0.0.1:18080/ | grep -iq '<!doctype html>'
+
+          # Verify Dockerfile HEALTHCHECK command works inside container
+          docker exec newapibot-smoke node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+          {
+            echo "### Docker Build & Smoke Test Passed"
+            echo ""
+            echo "- **Image Size (\`linux/amd64\`)**: \`${IMAGE_SIZE}\`"
+            echo "- **Health Endpoint**: \`GET /api/health\` returned \`200 OK\` (\`status=ok\`, \`service=NewAPIBot\`)"
+            echo "- **Web Console SPA**: \`GET /\` returned \`200 OK\` HTML"
+            echo "- **Container HEALTHCHECK**: Verified via internal Node 22 \`fetch\` probe"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Collect logs & clean up smoke container
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ "${JOB_STATUS}" != "success" ]; then
+            echo "=== Container logs ==="
+            docker logs newapibot-smoke || true
+          fi
+          docker rm -f newapibot-smoke >/dev/null 2>&1 || true
+
+  docker-publish:
+    name: Publish Multi-Arch Image (GHCR)
+    needs: [verify, docker-build]
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'push') ||
+      (github.event_name == 'workflow_dispatch' && inputs.push) ||
+      (github.event_name == 'pull_request' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || '' }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve target ref metadata
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "pull_request" ]; then
+            SAFE_BRANCH=$(printf '%s' "${PR_BASE_REF}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[.-]+|[.-]+$//g')
+            SHORT_SHA="${PR_MERGE_SHA:0:7}"
+            IS_DEFAULT=$([ "${PR_BASE_REF}" = "${DEFAULT_BRANCH}" ] && echo "true" || echo "false")
+            echo "branch_tag=${SAFE_BRANCH:-merged}" >> "${GITHUB_OUTPUT}"
+            echo "sha_tag=sha-${SHORT_SHA}" >> "${GITHUB_OUTPUT}"
+            echo "is_default_base=${IS_DEFAULT}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "branch_tag=unused" >> "${GITHUB_OUTPUT}"
+            echo "sha_tag=unused" >> "${GITHUB_OUTPUT}"
+            echo "is_default_base=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ steps.target.outputs.branch_tag }},enable=${{ github.event_name == 'pull_request' }}
+            type=raw,value=latest,enable=${{ steps.target.outputs.is_default_base == 'true' }}
+            type=raw,value=${{ steps.target.outputs.sha_tag }},enable=${{ github.event_name == 'pull_request' }}
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-,enable=${{ github.event_name != 'pull_request' }}
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.revision=${{ github.event_name == 'pull_request' && github.event.pull_request.merge_commit_sha || github.sha }}
+
+      - name: Build and push multi-arch Docker image
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=min
+          sbom: true
+
+      - name: Write publish summary
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### Docker Image Published to GHCR"
+            echo ""
+            echo "- **Platforms**: \`linux/amd64\`, \`linux/arm64\`"
+            echo "- **Digest**: \`${IMAGE_DIGEST}\`"
+            echo "- **Tags**:"
+            while IFS= read -r tag; do
+              [ -n "${tag}" ] && echo "  - \`${tag}\`"
+            done <<< "${IMAGE_TAGS}"
+            echo ""
+            FIRST_TAG=$(printf '%s\n' "${IMAGE_TAGS}" | head -n 1)
+            if [ -n "${FIRST_TAG}" ]; then
+              echo "\`\`\`bash"
+              echo "docker pull ${FIRST_TAG}"
+              echo "\`\`\`"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

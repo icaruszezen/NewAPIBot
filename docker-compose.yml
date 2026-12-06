@@ -1,5 +1,7 @@
 services:
   newapibot:
+    # Use prebuilt GHCR image directly, or build locally with `build: .`
+    # image: ghcr.io/icaruszezen/newapibot:latest
     build: .
     container_name: newapibot
     restart: unless-stopped
