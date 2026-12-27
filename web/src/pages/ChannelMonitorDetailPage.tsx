@@ -15,9 +15,12 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  RotateCcw,
+  Search,
   Send,
   User,
   Users,
+  X,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -85,29 +88,138 @@ function formatBytes(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function MiniBeatSparkline({ beats }: { beats: ChannelMonitorBeat[] }) {
-  const recent = beats.slice(-30);
-  if (recent.length === 0) {
-    return <span className="text-xs text-muted-foreground">暂无采样</span>;
+function formatSampleInterval(seconds: number): string {
+  const sec = Math.max(1, Math.round(seconds));
+  if (sec >= 3600 && sec % 3600 === 0) return `每 ${sec / 3600} 小时`;
+  if (sec >= 60 && sec % 60 === 0) return `每 ${sec / 60} 分钟`;
+  return `每 ${sec} 秒`;
+}
+
+function formatWindowSpan(sampleWindowSeconds: number, beatLimit: number): string {
+  const totalSec = Math.max(1, Math.round(sampleWindowSeconds * beatLimit));
+  if (totalSec >= 86_400 && totalSec % 86_400 === 0) return `${totalSec / 86_400}天`;
+  if (totalSec >= 3600) {
+    const h = totalSec / 3600;
+    return Number.isInteger(h) ? `${h}小时` : `${h.toFixed(1)}小时`;
   }
+  if (totalSec >= 60) return `${Math.round(totalSec / 60)}分钟`;
+  return `${totalSec}秒`;
+}
+
+function formatBucketClock(tsSec: number): string {
+  if (!tsSec || !Number.isFinite(tsSec)) return "";
+  const d = new Date(tsSec * 1000);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function resolveBeatBarColor(beat: ChannelMonitorBeat | null): string {
+  if (!beat) return "";
+  let rate =
+    beat.success_rate !== null && Number.isFinite(beat.success_rate) ? beat.success_rate : null;
+  if (rate === null) {
+    if (beat.status === 1) rate = 100;
+    else if (beat.status === 2) rate = 80;
+    else if (beat.status === 3) rate = 0;
+  }
+  if (rate === null) return "";
+  if (beat.status === 3 || rate <= 0) return "#ef4343";
+  if (rate >= 99.5 && beat.status !== 2) return "#16a34a";
+  if (rate >= 95) return "#84cc16";
+  if (rate >= 88) return "#a3e635";
+  if (rate >= 75) return "#eab308";
+  if (rate >= 55) return "#f59e0b";
+  if (rate >= 25) return "#f97316";
+  return "#f87171";
+}
+
+function alignBeatSlots(
+  beats: ChannelMonitorBeat[],
+  windowStartTs: number | null,
+  sampleWindowSeconds: number,
+  beatLimit: number,
+): Array<{ ts: number; beat: ChannelMonitorBeat | null }> {
+  const slotCount = Math.max(1, Math.min(96, Math.round(beatLimit || 48)));
+  const step = Math.max(1, Math.round(sampleWindowSeconds || 300));
+
+  let startTs: number | null =
+    windowStartTs !== null && Number.isFinite(windowStartTs) && windowStartTs > 0
+      ? Math.floor(windowStartTs)
+      : null;
+
+  if (startTs === null) {
+    let maxTs = 0;
+    for (const b of beats) {
+      if (Number.isFinite(b.ts) && b.ts > maxTs) maxTs = b.ts;
+    }
+    if (maxTs > 0) {
+      startTs = Math.floor(maxTs) - (slotCount - 1) * step;
+    }
+  }
+
+  const baseTs = startTs ?? Math.floor(Date.now() / 1000) - (slotCount - 1) * step;
+  const slots: Array<{ ts: number; beat: ChannelMonitorBeat | null }> = Array.from(
+    { length: slotCount },
+    (_, i) => ({
+      ts: baseTs + i * step,
+      beat: null,
+    }),
+  );
+
+  if (startTs !== null) {
+    for (const beat of beats) {
+      if (!Number.isFinite(beat.ts) || beat.ts <= 0) continue;
+      const idx = Math.round((beat.ts - startTs) / step);
+      if (idx >= 0 && idx < slotCount) {
+        slots[idx]!.beat = beat;
+      }
+    }
+  } else {
+    const recent = beats.slice(-slotCount);
+    const offset = Math.max(0, slotCount - recent.length);
+    for (let i = 0; i < recent.length; i += 1) {
+      slots[offset + i]!.beat = recent[i]!;
+    }
+  }
+
+  return slots;
+}
+
+function MiniBeatSparkline({
+  beats,
+  windowStartTs,
+  sampleWindowSeconds,
+  beatLimit,
+}: {
+  beats: ChannelMonitorBeat[];
+  windowStartTs: number | null;
+  sampleWindowSeconds: number;
+  beatLimit: number;
+}) {
+  const slots = React.useMemo(
+    () => alignBeatSlots(beats, windowStartTs, sampleWindowSeconds, beatLimit),
+    [beats, windowStartTs, sampleWindowSeconds, beatLimit],
+  );
+
+  const step = Math.max(1, Math.round(sampleWindowSeconds || 300));
+
   return (
-    <div className="flex h-5 w-36 items-end gap-[2px]" aria-label="近期可用性趋势">
-      {recent.map((b, idx) => {
-        const heightPct = b.status === 1 ? 100 : b.status === 2 ? 65 : b.status === 3 ? 35 : 20;
-        const color =
-          b.status === 1
-            ? "bg-emerald-500"
-            : b.status === 2
-              ? "bg-amber-500"
-              : b.status === 3
-                ? "bg-red-500"
-                : "bg-muted-foreground/30";
+    <div className="flex h-5 w-48 items-stretch gap-[2px]" aria-label="近期可用性趋势">
+      {slots.map((slot, idx) => {
+        const rangeText = `${formatBucketClock(slot.ts)}–${formatBucketClock(slot.ts + step)}`;
+        const beat = slot.beat;
+        const fill = resolveBeatBarColor(beat);
+        const title = beat
+          ? `${beat.status === 1 ? "正常" : beat.status === 2 ? "波动" : beat.status === 3 ? "异常" : "未知"} · ${rangeText}${beat.success_rate !== null ? ` · 成功率 ${beat.success_rate.toFixed(1)}%` : ""}`
+          : `无采样数据 · ${rangeText}`;
+
         return (
           <div
-            key={`${b.ts}-${idx}`}
-            className={`min-w-0 flex-1 rounded-[1px] ${color}`}
-            style={{ height: `${heightPct}%` }}
-            title={`状态 ${b.status === 1 ? "正常" : b.status === 2 ? "较慢" : b.status === 3 ? "失败" : "未知"}${b.ttft_ms > 0 ? ` · TTFT ${b.ttft_ms}ms` : ""}`}
+            key={`${slot.ts}-${idx}`}
+            className={`h-full min-w-0 flex-1 rounded-[1.5px] ${!fill ? "bg-muted-foreground/20" : ""}`}
+            style={fill ? { backgroundColor: fill } : undefined}
+            title={title}
           />
         );
       })}
@@ -133,6 +245,11 @@ export function ChannelMonitorDetailPage() {
   const [snapshot, setSnapshot] = React.useState<ChannelMonitoringSnapshot | null>(null);
   const [caption, setCaption] = React.useState<string>("");
   const [imageMeta, setImageMeta] = React.useState<RenderedImageMeta | null>(null);
+
+  // Live channel table filters (mirroring new NewAPI channel-monitoring UI)
+  const [statusFilter, setStatusFilter] = React.useState<"all" | "abnormal">("all");
+  const [vendorFilter, setVendorFilter] = React.useState<string>("all");
+  const [searchQuery, setSearchQuery] = React.useState<string>("");
 
   // Manual push state
   const [sendingTargetKey, setSendingTargetKey] = React.useState<string | null>(null);
@@ -256,6 +373,49 @@ export function ChannelMonitorDetailPage() {
     } finally {
       setTestingKw(false);
     }
+  };
+
+  const availableVendors = React.useMemo(() => {
+    if (!snapshot) return [];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of snapshot.monitors) {
+      const v = item.vendor || "其他";
+      if (!seen.has(v)) {
+        seen.add(v);
+        list.push(v);
+      }
+    }
+    return list;
+  }, [snapshot]);
+
+  React.useEffect(() => {
+    if (vendorFilter !== "all" && availableVendors.length > 0 && !availableVendors.includes(vendorFilter)) {
+      setVendorFilter("all");
+    }
+  }, [availableVendors, vendorFilter]);
+
+  const filteredMonitors = React.useMemo(() => {
+    if (!snapshot) return [];
+    const q = searchQuery.trim().toLowerCase();
+    return snapshot.monitors.filter((m) => {
+      if (statusFilter === "abnormal" && m.status === "up") return false;
+      if (vendorFilter !== "all" && (m.vendor || "其他") !== vendorFilter) return false;
+      if (q) {
+        const hay = `${m.name} ${m.vendor}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [snapshot, statusFilter, vendorFilter, searchQuery]);
+
+  const hasActiveFilters =
+    statusFilter !== "all" || vendorFilter !== "all" || searchQuery.trim().length > 0;
+
+  const resetFilters = () => {
+    setStatusFilter("all");
+    setVendorFilter("all");
+    setSearchQuery("");
   };
 
   if (loading || !task) {
@@ -487,43 +647,161 @@ export function ChannelMonitorDetailPage() {
           {/* Parsed Live Channel Table */}
           {snapshot && (
             <Card>
-              <CardHeader>
-                <CardTitle className="text-base">
-                  实时渠道指标明细（{snapshot.siteName} · 共 {snapshot.stats.total} 路）
-                </CardTitle>
-                <CardDescription>
-                  采样周期 {snapshot.sampleWindowSeconds}s · 最近 {snapshot.beatLimit} 个节点 · 采集时间{" "}
-                  {formatDateTime(snapshot.fetchedAt)}
-                </CardDescription>
+              <CardHeader className="space-y-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <CardTitle className="text-base">
+                      实时渠道指标明细（{snapshot.siteName} · 在线 {snapshot.stats.up}/
+                      {snapshot.stats.total}）
+                    </CardTitle>
+                    <CardDescription>
+                      {formatSampleInterval(snapshot.sampleWindowSeconds)}采样 · 近{" "}
+                      {formatWindowSpan(snapshot.sampleWindowSeconds, snapshot.beatLimit)}（
+                      {snapshot.beatLimit} 节点） · 采集时间 {formatDateTime(snapshot.fetchedAt)}
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <Badge variant="outline" className="font-mono">
+                      可用率{" "}
+                      {snapshot.stats.avgUptime !== null
+                        ? `${snapshot.stats.avgUptime.toFixed(2)}%`
+                        : "--"}
+                    </Badge>
+                    <Badge variant="outline" className="font-mono">
+                      首字{" "}
+                      {snapshot.stats.avgTtftMs !== null
+                        ? `${snapshot.stats.avgTtftMs} ms`
+                        : "--"}
+                    </Badge>
+                    {snapshot.showCacheRate && (
+                      <Badge variant="outline" className="font-mono">
+                        缓存率{" "}
+                        {snapshot.stats.avgCacheRate !== null
+                          ? `${snapshot.stats.avgCacheRate.toFixed(1)}%`
+                          : "--"}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+
+                {/* Filter Bar: Status + Vendors + Search */}
+                {snapshot.monitors.length > 0 && (
+                  <div className="flex flex-col gap-2.5 pt-1 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="筛选渠道">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={statusFilter === "all" ? "default" : "outline"}
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => setStatusFilter("all")}
+                      >
+                        全部渠道 ({snapshot.stats.total})
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={statusFilter === "abnormal" ? "default" : "outline"}
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() => setStatusFilter("abnormal")}
+                      >
+                        仅异常 ({snapshot.stats.anomalies})
+                      </Button>
+                      {availableVendors.length > 0 && (
+                        <>
+                          <span className="mx-1 hidden h-4 w-px bg-border sm:inline-block" />
+                          {availableVendors.map((vendor) => {
+                            const active = vendorFilter === vendor;
+                            return (
+                              <Button
+                                key={vendor}
+                                type="button"
+                                size="sm"
+                                variant={active ? "secondary" : "outline"}
+                                className={`h-7 px-2.5 text-xs ${active ? "ring-1 ring-primary/40 font-medium" : ""}`}
+                                onClick={() => setVendorFilter(active ? "all" : vendor)}
+                              >
+                                {vendor}
+                              </Button>
+                            );
+                          })}
+                        </>
+                      )}
+                    </div>
+
+                    <div className="relative w-full lg:w-60">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                      <Input
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="搜索渠道名称..."
+                        aria-label="搜索渠道"
+                        className="h-8 pl-8 pr-7 text-xs"
+                      />
+                      {searchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery("")}
+                          aria-label="清空搜索"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </CardHeader>
               <CardContent>
                 {snapshot.monitors.length === 0 ? (
                   <p className="py-6 text-center text-xs text-muted-foreground">
                     当前站点未返回任何监控渠道条目。
                   </p>
+                ) : filteredMonitors.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed py-10 text-center">
+                    <p className="text-sm font-medium">未找到匹配的渠道</p>
+                    <p className="text-xs text-muted-foreground">
+                      请调整状态筛选、厂商选择或搜索关键词后重试。
+                    </p>
+                    {hasActiveFilters && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mt-1 h-7 text-xs"
+                        onClick={resetFilters}
+                      >
+                        <RotateCcw className="size-3" />
+                        重置筛选
+                      </Button>
+                    )}
+                  </div>
                 ) : (
                   <div className="rounded-lg border">
                     <Table>
                       <TableHeader>
                         <TableRow>
                           <TableHead>渠道名称</TableHead>
-                          <TableHead>模型 / 供应商</TableHead>
+                          <TableHead>厂商</TableHead>
                           <TableHead>状态</TableHead>
-                          <TableHead className="text-right">首字延迟 (TTFT)</TableHead>
-                          <TableHead className="text-right">端点延迟 (Ping)</TableHead>
                           <TableHead className="text-right">成功率</TableHead>
-                          <TableHead>近期可用性趋势</TableHead>
+                          <TableHead className="text-right">首字延迟</TableHead>
+                          {snapshot.showCacheRate && (
+                            <TableHead className="text-right">缓存率</TableHead>
+                          )}
+                          <TableHead>
+                            可用性趋势（近{" "}
+                            {formatWindowSpan(snapshot.sampleWindowSeconds, snapshot.beatLimit)}）
+                          </TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {snapshot.monitors.map((m) => (
+                        {filteredMonitors.map((m) => (
                           <TableRow key={m.id}>
                             <TableCell className="font-medium text-sm">{m.name}</TableCell>
                             <TableCell>
-                              <div className="font-mono text-xs text-muted-foreground">
-                                {m.icon ? `${m.icon.split(".")[0]} · ` : ""}
-                                {m.model || "—"}
-                              </div>
+                              <Badge variant="outline" className="font-normal text-[11px]">
+                                {m.vendor || "其他"}
+                              </Badge>
                             </TableCell>
                             <TableCell>
                               <Badge
@@ -546,17 +824,24 @@ export function ChannelMonitorDetailPage() {
                                       : "无数据"}
                               </Badge>
                             </TableCell>
-                            <TableCell className="text-right font-mono text-xs tabular-nums">
-                              {m.avg_ttft_ms > 0 ? `${m.avg_ttft_ms} ms` : "--"}
-                            </TableCell>
-                            <TableCell className="text-right font-mono text-xs tabular-nums">
-                              {m.ping_ms > 0 ? `${m.ping_ms} ms` : "--"}
-                            </TableCell>
                             <TableCell className="text-right font-mono text-xs font-semibold tabular-nums">
                               {m.uptime !== null ? `${m.uptime.toFixed(2)}%` : "--"}
                             </TableCell>
+                            <TableCell className="text-right font-mono text-xs tabular-nums">
+                              {m.avg_ttft_ms > 0 ? `${m.avg_ttft_ms} ms` : "--"}
+                            </TableCell>
+                            {snapshot.showCacheRate && (
+                              <TableCell className="text-right font-mono text-xs tabular-nums">
+                                {m.cache_rate !== null ? `${m.cache_rate.toFixed(1)}%` : "--"}
+                              </TableCell>
+                            )}
                             <TableCell>
-                              <MiniBeatSparkline beats={m.beats} />
+                              <MiniBeatSparkline
+                                beats={m.beats}
+                                windowStartTs={snapshot.windowStartTs}
+                                sampleWindowSeconds={snapshot.sampleWindowSeconds}
+                                beatLimit={snapshot.beatLimit}
+                              />
                             </TableCell>
                           </TableRow>
                         ))}

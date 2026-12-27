@@ -10,25 +10,26 @@ import { signQQWebhookPayload } from "../qq/crypto.js";
 import { dispatchIncomingQQEvent, type QQDispatchPayload } from "../qq/eventProcessor.js";
 
 function buildMinimalMonitorResponse() {
-  const nowSec = Math.floor(Date.now() / 1000);
+  const windowStartTs = Math.floor(Date.now() / 1000) - 47 * 300;
   return {
     success: true,
     message: "",
     data: {
       enabled: true,
-      sample_window_seconds: 20,
-      beat_limit: 60,
+      show_cache_rate: true,
+      sample_window_seconds: 300,
+      beat_limit: 48,
+      window_start_ts: windowStartTs,
       monitors: [
         {
           id: "mon_1",
           name: "OpenAI 监控",
-          model: "gpt-4o",
           icon: "OpenAI",
           status: "up",
           avg_ttft_ms: 820,
-          ping_ms: 25,
           uptime: 99.9,
-          beats: [{ ts: nowSec - 20, status: 1, ttft_ms: 820 }],
+          cache_rate: 85.4,
+          beats: [{ ts: windowStartTs + 47 * 300, status: 1, success_rate: 100 }],
         },
       ],
     },

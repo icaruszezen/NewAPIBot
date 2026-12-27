@@ -143,6 +143,9 @@ export function ChannelMonitorFormDialog({
     degraded: number;
     down: number;
     avgUptime: number | null;
+    avgTtftMs: number | null;
+    avgCacheRate: number | null;
+    showCacheRate: boolean;
     imageDataUrl: string;
     apiUrl: string;
   } | null>(null);
@@ -238,6 +241,9 @@ export function ChannelMonitorFormDialog({
         degraded: res.snapshot.stats.degraded,
         down: res.snapshot.stats.down,
         avgUptime: res.snapshot.stats.avgUptime,
+        avgTtftMs: res.snapshot.stats.avgTtftMs,
+        avgCacheRate: res.snapshot.stats.avgCacheRate,
+        showCacheRate: res.snapshot.showCacheRate,
         imageDataUrl: res.image.dataUrl,
         apiUrl: res.endpoints.statusApiUrl,
       });
@@ -456,16 +462,28 @@ export function ChannelMonitorFormDialog({
                     <div className="flex items-center gap-2 font-medium text-emerald-700 dark:text-emerald-400">
                       <CheckCircle2 className="size-4 shrink-0" />
                       <span>
-                        已读取「{probeInfo.siteName}」共 {probeInfo.total} 个渠道（正常 {probeInfo.up}
+                        已读取「{probeInfo.siteName}」在线 {probeInfo.up}/{probeInfo.total}
                         {probeInfo.degraded > 0 ? ` · 波动 ${probeInfo.degraded}` : ""}
-                        {probeInfo.down > 0 ? ` · 异常 ${probeInfo.down}` : ""}）
+                        {probeInfo.down > 0 ? ` · 异常 ${probeInfo.down}` : ""}
                       </span>
                     </div>
-                    {probeInfo.avgUptime !== null && (
-                      <Badge variant="outline" className="font-mono text-[11px]">
-                        平均可用率 {probeInfo.avgUptime.toFixed(2)}%
-                      </Badge>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {probeInfo.avgUptime !== null && (
+                        <Badge variant="outline" className="font-mono text-[11px]">
+                          可用率 {probeInfo.avgUptime.toFixed(2)}%
+                        </Badge>
+                      )}
+                      {probeInfo.avgTtftMs !== null && (
+                        <Badge variant="outline" className="font-mono text-[11px]">
+                          首字 {probeInfo.avgTtftMs} ms
+                        </Badge>
+                      )}
+                      {probeInfo.showCacheRate && probeInfo.avgCacheRate !== null && (
+                        <Badge variant="outline" className="font-mono text-[11px]">
+                          缓存率 {probeInfo.avgCacheRate.toFixed(1)}%
+                        </Badge>
+                      )}
+                    </div>
                   </div>
                   <div className="overflow-hidden rounded-md border bg-background">
                     <img
