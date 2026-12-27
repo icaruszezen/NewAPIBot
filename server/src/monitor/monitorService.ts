@@ -176,7 +176,8 @@ function snapshotToSummary(snapshot: ChannelMonitoringSnapshot): ChannelMonitorS
     unknown: snapshot.stats.unknown,
     avgUptime: snapshot.stats.avgUptime,
     avgTtftMs: snapshot.stats.avgTtftMs,
-    avgPingMs: snapshot.stats.avgPingMs,
+    avgCacheRate: snapshot.stats.avgCacheRate,
+    showCacheRate: snapshot.showCacheRate,
     fetchedAt: snapshot.fetchedAt,
   };
 }

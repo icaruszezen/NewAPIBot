@@ -435,7 +435,7 @@ export function ChannelMonitorsPage() {
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Badge variant="success" className="text-[11px] tabular-nums">
-                              正常 {summary.up}
+                              在线 {summary.up}/{summary.total}
                             </Badge>
                             {summary.degraded > 0 && (
                               <Badge variant="warning" className="text-[11px] tabular-nums">
@@ -447,16 +447,16 @@ export function ChannelMonitorsPage() {
                                 异常 {summary.down}
                               </Badge>
                             )}
-                            <span className="text-xs font-medium tabular-nums text-foreground">
-                              共 {summary.total} 路
-                            </span>
                           </div>
                           <div className="text-[11px] text-muted-foreground tabular-nums">
-                            平均可用率{" "}
+                            可用率{" "}
                             <span className="font-medium text-foreground">
                               {summary.avgUptime !== null ? `${summary.avgUptime.toFixed(2)}%` : "--"}
                             </span>
-                            {summary.avgTtftMs !== null && ` · TTFT ${summary.avgTtftMs} ms`}
+                            {summary.avgTtftMs !== null && ` · 首字 ${summary.avgTtftMs} ms`}
+                            {summary.showCacheRate &&
+                              summary.avgCacheRate !== null &&
+                              ` · 缓存 ${summary.avgCacheRate.toFixed(1)}%`}
                           </div>
                         </div>
                       ) : (

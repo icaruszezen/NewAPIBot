@@ -185,7 +185,8 @@ export interface ChannelMonitorSummary {
   unknown: number;
   avgUptime: number | null;
   avgTtftMs: number | null;
-  avgPingMs: number | null;
+  avgCacheRate: number | null;
+  showCacheRate: boolean;
   fetchedAt: string;
 }
 
@@ -1087,7 +1088,22 @@ export class Repository {
     let lastSummary: ChannelMonitorSummary | null = null;
     if (row.last_summary_json) {
       try {
-        lastSummary = JSON.parse(row.last_summary_json) as ChannelMonitorSummary;
+        const parsed = JSON.parse(row.last_summary_json) as Record<string, unknown>;
+        if (parsed && typeof parsed === "object") {
+          lastSummary = {
+            siteName: typeof parsed.siteName === "string" ? parsed.siteName : "",
+            total: typeof parsed.total === "number" ? parsed.total : 0,
+            up: typeof parsed.up === "number" ? parsed.up : 0,
+            degraded: typeof parsed.degraded === "number" ? parsed.degraded : 0,
+            down: typeof parsed.down === "number" ? parsed.down : 0,
+            unknown: typeof parsed.unknown === "number" ? parsed.unknown : 0,
+            avgUptime: typeof parsed.avgUptime === "number" ? parsed.avgUptime : null,
+            avgTtftMs: typeof parsed.avgTtftMs === "number" ? parsed.avgTtftMs : null,
+            avgCacheRate: typeof parsed.avgCacheRate === "number" ? parsed.avgCacheRate : null,
+            showCacheRate: parsed.showCacheRate === true,
+            fetchedAt: typeof parsed.fetchedAt === "string" ? parsed.fetchedAt : "",
+          };
+        }
       } catch {
         lastSummary = null;
       }

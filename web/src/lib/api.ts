@@ -170,7 +170,8 @@ export interface ChannelMonitorSummary {
   unknown: number;
   avgUptime: number | null;
   avgTtftMs: number | null;
-  avgPingMs: number | null;
+  avgCacheRate: number | null;
+  showCacheRate: boolean;
   fetchedAt: string;
 }
 
@@ -249,22 +250,18 @@ export interface ChannelMonitorRunView {
 export interface ChannelMonitorBeat {
   ts: number;
   status: number;
-  ttft_ms: number;
-  request_total?: number;
-  request_up?: number;
-  request_slow?: number;
-  request_down?: number;
+  success_rate: number | null;
 }
 
 export interface ChannelMonitorItem {
   id: string;
   name: string;
-  model: string;
   icon: string;
+  vendor: string;
   status: "up" | "degraded" | "down" | "unknown";
   avg_ttft_ms: number;
-  ping_ms: number;
   uptime: number | null;
+  cache_rate: number | null;
   beats: ChannelMonitorBeat[];
 }
 
@@ -274,8 +271,10 @@ export interface ChannelMonitoringSnapshot {
   siteName: string;
   newApiVersion?: string;
   enabled: boolean;
+  showCacheRate: boolean;
   sampleWindowSeconds: number;
   beatLimit: number;
+  windowStartTs: number | null;
   fetchedAt: string;
   monitors: ChannelMonitorItem[];
   stats: {
@@ -284,9 +283,11 @@ export interface ChannelMonitoringSnapshot {
     degraded: number;
     down: number;
     unknown: number;
+    anomalies: number;
     avgUptime: number | null;
     avgTtftMs: number | null;
-    avgPingMs: number | null;
+    avgCacheRate: number | null;
+    cacheRateSampleCount: number;
   };
 }
 

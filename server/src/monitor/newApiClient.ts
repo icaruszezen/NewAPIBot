@@ -4,25 +4,25 @@ export type ChannelMonitorHealthStatus = "up" | "degraded" | "down" | "unknown";
 
 export interface ChannelMonitorBeat {
   ts: number;
-  status: number; // 1 = Normal, 2 = Slow, 3 = Failed, 0 = Unknown
-  ttft_ms: number;
-  request_total?: number;
-  request_up?: number;
-  request_slow?: number;
-  request_down?: number;
-  ttft_sum_ms?: number;
-  ttft_count?: number;
+  status: number; // 1 = Normal, 2 = Degraded, 3 = Abnormal/Failed, 0 = Unknown
+  success_rate: number | null;
+}
+
+export interface AlignedChannelMonitorSlot {
+  index: number;
+  ts: number;
+  beat: ChannelMonitorBeat | null;
 }
 
 export interface ChannelMonitorItem {
   id: string;
   name: string;
-  model: string;
   icon: string;
+  vendor: string;
   status: ChannelMonitorHealthStatus;
   avg_ttft_ms: number;
-  ping_ms: number;
   uptime: number | null;
+  cache_rate: number | null;
   beats: ChannelMonitorBeat[];
 }
 
@@ -32,9 +32,11 @@ export interface ChannelMonitoringStats {
   degraded: number;
   down: number;
   unknown: number;
+  anomalies: number;
   avgUptime: number | null;
   avgTtftMs: number | null;
-  avgPingMs: number | null;
+  avgCacheRate: number | null;
+  cacheRateSampleCount: number;
 }
 
 export interface ChannelMonitoringSnapshot {
@@ -43,8 +45,10 @@ export interface ChannelMonitoringSnapshot {
   siteName: string;
   newApiVersion?: string;
   enabled: boolean;
+  showCacheRate: boolean;
   sampleWindowSeconds: number;
   beatLimit: number;
+  windowStartTs: number | null;
   fetchedAt: string;
   monitors: ChannelMonitorItem[];
   stats: ChannelMonitoringStats;
@@ -124,6 +128,127 @@ export function resolveChannelMonitoringEndpoints(
   };
 }
 
+/**
+ * Normalizes a NewAPI channel `icon` identifier (e.g. `Claude.Color`, `Zhipu.Color`,
+ * `Minimax.Color`, `XAI`, `OpenAI`) into a clean display vendor label matching the
+ * upstream channel-monitoring page.
+ */
+export function resolveVendorLabel(icon: string): string {
+  const base = icon.trim().split(".")[0] ?? "";
+  const lower = base.toLowerCase();
+  if (!lower) return "其他";
+  if (lower.includes("openai")) return "OpenAI";
+  if (lower.includes("claude") || lower.includes("anthropic")) return "Claude";
+  if (lower.includes("deepseek")) return "DeepSeek";
+  if (lower === "xai" || lower.includes("grok")) return "xAI";
+  if (lower.includes("zhipu") || lower.includes("glm")) return "Zhipu GLM";
+  if (lower.includes("gemini") || lower.includes("google") || lower.includes("vertex")) {
+    return "Gemini";
+  }
+  if (lower.includes("minimax")) return "MiniMax";
+  if (lower.includes("qwen") || lower.includes("alibaba") || lower.includes("tongyi")) {
+    return "Qwen";
+  }
+  if (lower.includes("moonshot") || lower.includes("kimi")) return "Moonshot";
+  if (lower.includes("doubao") || lower.includes("bytedance") || lower.includes("volc")) {
+    return "豆包";
+  }
+  if (lower.includes("mistral")) return "Mistral";
+  if (lower.includes("meta") || lower.includes("llama")) return "Meta";
+  if (lower.includes("cohere")) return "Cohere";
+  if (lower.includes("perplexity")) return "Perplexity";
+  if (lower.includes("openrouter")) return "OpenRouter";
+  if (lower.includes("silicon")) return "SiliconFlow";
+  if (lower.includes("hunyuan") || lower.includes("tencent")) return "混元";
+  if (lower.includes("stepfun")) return "阶跃星辰";
+  return base;
+}
+
+export function formatSampleIntervalLabel(sampleWindowSeconds: number): string {
+  const sec = Math.max(1, Math.round(sampleWindowSeconds));
+  if (sec >= 3600 && sec % 3600 === 0) {
+    return `每 ${sec / 3600} 小时`;
+  }
+  if (sec >= 60 && sec % 60 === 0) {
+    return `每 ${sec / 60} 分钟`;
+  }
+  return `每 ${sec} 秒`;
+}
+
+export function formatWindowSpanLabel(sampleWindowSeconds: number, beatLimit: number): string {
+  const totalSec = Math.max(1, Math.round(sampleWindowSeconds * beatLimit));
+  if (totalSec >= 86_400 && totalSec % 86_400 === 0) {
+    return `${totalSec / 86_400}天`;
+  }
+  if (totalSec >= 3600) {
+    const hours = totalSec / 3600;
+    return Number.isInteger(hours) ? `${hours}小时` : `${hours.toFixed(1)}小时`;
+  }
+  if (totalSec >= 60) {
+    return `${Math.round(totalSec / 60)}分钟`;
+  }
+  return `${totalSec}秒`;
+}
+
+/**
+ * Aligns sparse channel monitoring beats onto an exact chronological grid of `beatLimit`
+ * slots starting at `windowStartTs` with spacing `sampleWindowSeconds`.
+ * Missing buckets (no traffic during that interval) remain `beat: null` at their true timestamp.
+ */
+export function alignMonitorBeats(
+  beats: ChannelMonitorBeat[],
+  opts: {
+    windowStartTs: number | null;
+    sampleWindowSeconds: number;
+    beatLimit: number;
+  },
+): AlignedChannelMonitorSlot[] {
+  const slotCount = Math.max(1, Math.min(96, Math.round(opts.beatLimit || 48)));
+  const step = Math.max(1, Math.round(opts.sampleWindowSeconds || 300));
+
+  let startTs: number | null =
+    opts.windowStartTs !== null && Number.isFinite(opts.windowStartTs) && opts.windowStartTs > 0
+      ? Math.floor(opts.windowStartTs)
+      : null;
+
+  if (startTs === null) {
+    let maxTs = 0;
+    for (const b of beats) {
+      if (Number.isFinite(b.ts) && b.ts > maxTs) {
+        maxTs = b.ts;
+      }
+    }
+    if (maxTs > 0) {
+      startTs = Math.floor(maxTs) - (slotCount - 1) * step;
+    }
+  }
+
+  const baseTs = startTs ?? Math.floor(Date.now() / 1000) - (slotCount - 1) * step;
+  const slots: AlignedChannelMonitorSlot[] = Array.from({ length: slotCount }, (_, idx) => ({
+    index: idx,
+    ts: baseTs + idx * step,
+    beat: null,
+  }));
+
+  if (startTs !== null) {
+    for (const beat of beats) {
+      if (!Number.isFinite(beat.ts) || beat.ts <= 0) continue;
+      const idx = Math.round((beat.ts - startTs) / step);
+      if (idx >= 0 && idx < slotCount) {
+        slots[idx]!.beat = beat;
+      }
+    }
+  } else {
+    const recent = beats.slice(-slotCount);
+    const offset = Math.max(0, slotCount - recent.length);
+    for (let i = 0; i < recent.length; i += 1) {
+      slots[offset + i]!.beat = recent[i]!;
+    }
+  }
+
+  return slots;
+}
+
 function normalizeStatus(value: unknown): ChannelMonitorHealthStatus {
   if (value === "up" || value === "degraded" || value === "down" || value === "unknown") {
     return value;
@@ -139,17 +264,14 @@ function normalizeBeats(rawBeats: unknown): ChannelMonitorBeat[] {
     const b = item as Record<string, unknown>;
     const ts = Number(b.ts ?? 0);
     const status = Number(b.status ?? 0);
-    const ttft = Number(b.ttft_ms ?? 0);
+    const rawRate =
+      typeof b.success_rate === "number" && Number.isFinite(b.success_rate)
+        ? Math.max(0, Math.min(100, b.success_rate))
+        : null;
     result.push({
       ts: Number.isFinite(ts) ? ts : 0,
       status: Number.isFinite(status) ? status : 0,
-      ttft_ms: Number.isFinite(ttft) ? ttft : 0,
-      request_total: typeof b.request_total === "number" ? b.request_total : undefined,
-      request_up: typeof b.request_up === "number" ? b.request_up : undefined,
-      request_slow: typeof b.request_slow === "number" ? b.request_slow : undefined,
-      request_down: typeof b.request_down === "number" ? b.request_down : undefined,
-      ttft_sum_ms: typeof b.ttft_sum_ms === "number" ? b.ttft_sum_ms : undefined,
-      ttft_count: typeof b.ttft_count === "number" ? b.ttft_count : undefined,
+      success_rate: rawRate,
     });
   }
   return result;
@@ -165,17 +287,21 @@ function normalizeMonitors(rawMonitors: unknown): ChannelMonitorItem[] {
     const uptimeNum = typeof m.uptime === "number" && Number.isFinite(m.uptime) ? m.uptime : null;
     const avgTtftNum =
       typeof m.avg_ttft_ms === "number" && Number.isFinite(m.avg_ttft_ms) ? m.avg_ttft_ms : 0;
-    const pingNum = typeof m.ping_ms === "number" && Number.isFinite(m.ping_ms) ? m.ping_ms : 0;
+    const cacheRateNum =
+      typeof m.cache_rate === "number" && Number.isFinite(m.cache_rate)
+        ? Math.max(0, Math.min(100, m.cache_rate))
+        : null;
+    const icon = typeof m.icon === "string" ? m.icon.trim() : "";
 
     items.push({
       id: typeof m.id === "string" && m.id.trim() ? m.id.trim() : `monitor_${i + 1}`,
       name: typeof m.name === "string" && m.name.trim() ? m.name.trim() : `渠道 #${i + 1}`,
-      model: typeof m.model === "string" ? m.model.trim() : "",
-      icon: typeof m.icon === "string" ? m.icon.trim() : "",
+      icon,
+      vendor: resolveVendorLabel(icon),
       status: normalizeStatus(m.status),
       avg_ttft_ms: Math.max(0, Math.round(avgTtftNum)),
-      ping_ms: Math.max(0, Math.round(pingNum)),
       uptime: uptimeNum === null ? null : Math.max(0, Math.min(100, uptimeNum)),
+      cache_rate: cacheRateNum,
       beats: normalizeBeats(m.beats),
     });
   }
@@ -193,8 +319,8 @@ export function computeChannelMonitoringStats(
   let uptimeCount = 0;
   let ttftSum = 0;
   let ttftCount = 0;
-  let pingSum = 0;
-  let pingCount = 0;
+  let cacheRateSum = 0;
+  let cacheRateSampleCount = 0;
 
   for (const item of monitors) {
     if (item.status === "up") up += 1;
@@ -210,9 +336,10 @@ export function computeChannelMonitoringStats(
       ttftSum += item.avg_ttft_ms;
       ttftCount += 1;
     }
-    if (item.ping_ms > 0) {
-      pingSum += item.ping_ms;
-      pingCount += 1;
+    // Only include channels with cache_rate > 0 so providers without prompt caching (0.0%) or null do not drag down the average
+    if (item.cache_rate !== null && Number.isFinite(item.cache_rate) && item.cache_rate > 0) {
+      cacheRateSum += item.cache_rate;
+      cacheRateSampleCount += 1;
     }
   }
 
@@ -222,9 +349,12 @@ export function computeChannelMonitoringStats(
     degraded,
     down,
     unknown,
+    anomalies: degraded + down,
     avgUptime: uptimeCount > 0 ? Number((uptimeSum / uptimeCount).toFixed(2)) : null,
     avgTtftMs: ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null,
-    avgPingMs: pingCount > 0 ? Math.round(pingSum / pingCount) : null,
+    avgCacheRate:
+      cacheRateSampleCount > 0 ? Number((cacheRateSum / cacheRateSampleCount).toFixed(2)) : null,
+    cacheRateSampleCount,
   };
 }
 
@@ -333,8 +463,16 @@ export async function fetchChannelMonitoringSnapshot(
     json.data && typeof json.data === "object" ? json.data : json
   ) as Record<string, unknown>;
   const enabled = dataObj.enabled !== false;
-  const sampleWindowSeconds = Number(dataObj.sample_window_seconds ?? 20);
-  const beatLimit = Number(dataObj.beat_limit ?? 60);
+  const showCacheRate = dataObj.show_cache_rate === true;
+  const sampleWindowSeconds = Number(dataObj.sample_window_seconds ?? 300);
+  const beatLimit = Number(dataObj.beat_limit ?? 48);
+  const rawWindowStart =
+    typeof dataObj.window_start_ts === "number" &&
+    Number.isFinite(dataObj.window_start_ts) &&
+    dataObj.window_start_ts > 0
+      ? Math.floor(dataObj.window_start_ts)
+      : null;
+
   const monitors = normalizeMonitors(dataObj.monitors);
   const stats = computeChannelMonitoringStats(monitors);
   const siteMeta = await siteMetaPromise;
@@ -349,8 +487,11 @@ export async function fetchChannelMonitoringSnapshot(
     siteName,
     newApiVersion: siteMeta.version || versionFromHeader,
     enabled,
-    sampleWindowSeconds: Number.isFinite(sampleWindowSeconds) && sampleWindowSeconds > 0 ? sampleWindowSeconds : 20,
-    beatLimit: Number.isFinite(beatLimit) && beatLimit > 0 ? beatLimit : 60,
+    showCacheRate,
+    sampleWindowSeconds:
+      Number.isFinite(sampleWindowSeconds) && sampleWindowSeconds > 0 ? sampleWindowSeconds : 300,
+    beatLimit: Number.isFinite(beatLimit) && beatLimit > 0 ? beatLimit : 48,
+    windowStartTs: rawWindowStart,
     fetchedAt: new Date().toISOString(),
     monitors,
     stats,
@@ -389,14 +530,28 @@ export function buildChannelMonitoringCaption(
   opts: { timeZone?: string; onlyAbnormal?: boolean } = {},
 ): string {
   const { stats } = snapshot;
-  const statusParts: string[] = [`正常 ${stats.up}`];
-  if (stats.degraded > 0) statusParts.push(`波动 ${stats.degraded}`);
-  if (stats.down > 0) statusParts.push(`异常 ${stats.down}`);
-  if (stats.unknown > 0) statusParts.push(`无数据 ${stats.unknown}`);
+  const issueParts: string[] = [];
+  if (stats.down > 0) issueParts.push(`异常 ${stats.down}`);
+  if (stats.degraded > 0) issueParts.push(`波动 ${stats.degraded}`);
+  if (stats.unknown > 0) issueParts.push(`无数据 ${stats.unknown}`);
+  const issueText = issueParts.length > 0 ? issueParts.join(" · ") : "异常 0";
 
   const uptimeText = stats.avgUptime !== null ? `${stats.avgUptime.toFixed(2)}%` : "--";
+  const ttftText = stats.avgTtftMs !== null ? `${stats.avgTtftMs}ms` : "--";
   const timeText = formatTimeInTimezone(snapshot.fetchedAt, opts.timeZone ?? "Asia/Shanghai");
   const abnormalTag = opts.onlyAbnormal ? "（仅异常视图）" : "";
 
-  return `【${snapshot.siteName} 渠道监控${abnormalTag}】共 ${stats.total} 个渠道（${statusParts.join(" · ")}）｜平均可用率 ${uptimeText}｜采样时间 ${timeText}`;
+  const segments = [
+    `【${snapshot.siteName} 渠道监控${abnormalTag}】在线 ${stats.up}/${stats.total}（${issueText}）`,
+    `平均可用率 ${uptimeText}`,
+    `首字延迟 ${ttftText}`,
+  ];
+
+  if (snapshot.showCacheRate && stats.avgCacheRate !== null) {
+    segments.push(`缓存率 ${stats.avgCacheRate.toFixed(1)}%`);
+  }
+
+  segments.push(`采样时间 ${timeText}`);
+  return segments.join("｜");
 }
+
